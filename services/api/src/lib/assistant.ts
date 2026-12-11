@@ -1,11 +1,28 @@
 import { formatRand, type Tone } from "@wacommerce/shared";
-import { chatSk, listMessages, msgSk, saveOutgoing, setMode, type ChatItem, type MessageItem } from "./chats";
-import { SK, getItem, queryItems, updateItem, type Item } from "./db";
+import { chatSk, listMessages, msgSk, saveOutgoing, setMode, type CartLine, type ChatItem, type MessageItem } from "./chats";
+import { SK, getItem, queryItems, updateItem } from "./db";
 import type { AssistantJob } from "./jobs";
-import { llm, type ChatTurn, type ShopContext } from "./llm";
+import { llm, type SalesReply, type ChatTurn, type ShopContext } from "./llm";
 import { MetaError, meta } from "./meta";
 import { sellerPrefix, storage } from "./s3";
 import { secrets } from "./ssm";
+import {
+  addOne,
+  cartForAi,
+  cartMessage,
+  menuMessage,
+  optionsMessage,
+  orderTexts,
+  parseTap,
+  priceCart,
+  productMessage,
+  setQuantity,
+  variantIndex,
+  type Catalogue,
+  type Outgoing,
+  type ProductItem,
+  type Tap,
+} from "./storefront";
 
 /**
  * The AI sales assistant. Runs in the assistant worker (async), never in the webhook.
@@ -56,18 +73,7 @@ export async function fetchMedia(sellerId: string, msg: MessageItem, token: stri
   }
 }
 
-interface ProductItem extends Item {
-  SK: string;
-  name: string;
-  description?: string;
-  priceCents: number;
-  variants?: { name: string; priceCents?: number }[];
-  stock?: number | null;
-  imageKeys?: string[];
-  active?: boolean;
-}
-
-export async function shopContext(sellerId: string): Promise<{ shop: ShopContext; products: Map<string, ProductItem> }> {
+export async function shopContext(sellerId: string): Promise<{ shop: ShopContext; products: Catalogue }> {
   const [profile, settings, items] = await Promise.all([
     getItem(sellerId, SK.profile),
     getItem(sellerId, SK.settings),
@@ -112,24 +118,146 @@ const MEDIA_WORDS: Record<string, string> = {
   sticker: "sent a sticker",
 };
 
-function toTurn(m: MessageItem): ChatTurn {
+/** One message as the AI reads it. Taps are described with the product they were about. */
+function toTurn(m: MessageItem, products: Catalogue): ChatTurn {
+  const tap = parseTap(m.replyId);
+  if (tap) {
+    const p = "productId" in tap ? products.get(tap.productId) : undefined;
+    return { from: "customer", text: `(tapped "${m.text}"${p ? ` for ${p.name}` : ""})` };
+  }
   const media = m.mediaKind ? `(${m.direction === "in" ? "customer" : "shop"} ${MEDIA_WORDS[m.mediaKind] ?? "sent a file"})` : "";
   const text = [media, m.text].filter(Boolean).join(" ");
   return { from: m.direction === "in" ? "customer" : "shop", text };
 }
 
-/** Product card caption, built from the catalogue (never from the AI). */
-function caption(p: ProductItem): string {
-  const lines = [`*${p.name}*`, formatRand(p.priceCents)];
-  if (p.variants?.length) lines.push(`Options: ${p.variants.map((v) => v.name).join(", ")}`);
-  if (p.description) lines.push(p.description);
-  if (p.stock === 0) lines.push("Sold out at the moment");
-  return lines.join("\n").slice(0, 1024);
+/** Sends messages to one customer and stores each one, labelled as the assistant's. */
+function sender(sellerId: string, chat: ChatItem, conn: { phoneNumberId: string; token: string }) {
+  const target = { to: chat.waId, recipient: chat.waId ? undefined : chat.userId };
+  return {
+    async text(text: string) {
+      const wamid = await meta.sendText(conn.phoneNumberId, conn.token, target, text);
+      await saveOutgoing(sellerId, chat, wamid, text, { by: "ai" });
+    },
+    async interactive(out: Outgoing) {
+      const wamid = await meta.sendInteractive(conn.phoneNumberId, conn.token, target, out.interactive);
+      await saveOutgoing(sellerId, chat, wamid, out.text, {
+        by: "ai",
+        type: "interactive",
+        interactive: out.view,
+        ...(out.imageKey ? { media: { mediaKind: "image" as const, mediaKey: out.imageKey } } : {}),
+      });
+    },
+  };
+}
+type Sender = ReturnType<typeof sender>;
+
+interface Ctx {
+  sellerId: string;
+  chat: ChatItem;
+  products: Catalogue;
+  send: Sender;
+}
+
+async function saveCart(ctx: Ctx, cart: CartLine[]) {
+  ctx.chat.cart = cart;
+  await updateItem(ctx.sellerId, chatSk(ctx.chat.chatId), { cart });
+}
+
+async function sendProduct(ctx: Ctx, productId: string) {
+  const p = ctx.products.get(productId);
+  if (!p) return;
+  const imageKey = p.imageKeys?.[0];
+  const link = imageKey ? await storage.presignGet(imageKey) : undefined;
+  await ctx.send.interactive(productMessage(productId, p, link));
+}
+
+/** Menu, or a handover when the shop has nothing listed yet. Returns false if it handed over. */
+async function sendMenu(ctx: Ctx, page: number, body: string): Promise<boolean> {
+  const menu = menuMessage(ctx.products, page, body);
+  if (menu) {
+    await ctx.send.interactive(menu);
+    return true;
+  }
+  await ctx.send.text("We are still adding our products. The owner will reply to you soon.");
+  await setMode(ctx.sellerId, ctx.chat.chatId, "human", "Customer wants to see products, but none are listed");
+  return false;
+}
+
+/** Send the order summary and hand the chat to the seller to confirm delivery and payment. */
+async function checkout(ctx: Ctx): Promise<"replied" | "handed_over"> {
+  const { lines, totalCents } = priceCart(ctx.chat.cart, ctx.products);
+  if (lines.length === 0) {
+    await ctx.send.interactive(cartMessage([], ctx.products));
+    return "replied";
+  }
+  const texts = orderTexts(lines, totalCents);
+  await ctx.send.text(texts.customer);
+  await saveCart(ctx, []);
+  await setMode(ctx.sellerId, ctx.chat.chatId, "human", texts.seller);
+  log("assistant took an order", { lines: lines.length });
+  return "handed_over";
+}
+
+/** A button or menu row the customer tapped. Handled without the AI: instant and free. */
+async function handleTap(ctx: Ctx, tap: Tap): Promise<"replied" | "handed_over"> {
+  switch (tap.kind) {
+    case "menu":
+      return (await sendMenu(ctx, tap.page, tap.page ? "More from our menu:" : "Here is our menu. Tap View menu to choose.")) ? "replied" : "handed_over";
+    case "product":
+      if (ctx.products.has(tap.productId)) await sendProduct(ctx, tap.productId);
+      else await sendMenu(ctx, 0, "Sorry, that item is no longer available. Here is what we have:");
+      return "replied";
+    case "add": {
+      const p = ctx.products.get(tap.productId);
+      if (!p) {
+        await sendMenu(ctx, 0, "Sorry, that item is no longer available. Here is what we have:");
+        return "replied";
+      }
+      if (p.variants?.length && (tap.variant == null || !p.variants[tap.variant])) {
+        await ctx.send.interactive(optionsMessage(tap.productId, p));
+        return "replied";
+      }
+      const { cart, note } = addOne(ctx.chat.cart, ctx.products, tap.productId, tap.variant);
+      await saveCart(ctx, cart);
+      await ctx.send.interactive(cartMessage(cart, ctx.products, note));
+      return "replied";
+    }
+    case "cart":
+      await ctx.send.interactive(cartMessage(ctx.chat.cart, ctx.products));
+      return "replied";
+    case "clear":
+      await saveCart(ctx, []);
+      await ctx.send.interactive(cartMessage([], ctx.products, "Done, your cart is empty."));
+      return "replied";
+    case "checkout":
+      return checkout(ctx);
+  }
+}
+
+/** Apply the AI's cart changes. Notes say what could not be done (unknown option, stock). */
+async function applyCartChanges(ctx: Ctx, answer: SalesReply): Promise<string[]> {
+  let cart = ctx.chat.cart ?? [];
+  const notes: string[] = [];
+  for (const c of answer.cartChanges) {
+    const p = ctx.products.get(c.productId);
+    if (!p) continue;
+    const variant = variantIndex(p, c.option);
+    if (variant === "unknown") {
+      if (c.quantity > 0) notes.push(`Which option of ${p.name} would you like? ${p.variants!.map((v) => v.name).join(", ")}.`);
+      continue;
+    }
+    const res = setQuantity(cart, ctx.products, c.productId, variant, c.quantity);
+    cart = res.cart;
+    if (res.note) notes.push(res.note);
+  }
+  await saveCart(ctx, cart);
+  return notes;
 }
 
 /**
  * Handle a new customer message: fetch its media, then (if the assistant is in charge and this is
- * still the newest message) reply, show products, or hand over to the seller.
+ * still the newest message) answer a tap, or let the AI reply, show products, update the cart,
+ * take the order, or hand over to the seller.
  */
 export async function runAssistant(job: AssistantJob): Promise<"replied" | "handed_over" | "skipped"> {
   const { sellerId, chatId, messageId } = job;
@@ -138,48 +266,52 @@ export async function runAssistant(job: AssistantJob): Promise<"replied" | "hand
 
   let msg = await findMessage(sellerId, chatId, messageId);
   if (msg?.mediaId) msg = await fetchMedia(sellerId, msg, conn.token);
+  const tap = parseTap(msg?.replyId);
 
-  await sleep(debounceMs());
+  // Taps get an instant answer; typed messages wait in case more follow.
+  if (!tap) await sleep(debounceMs());
   const chat = await getItem<ChatItem>(sellerId, chatSk(chatId));
   if (!chat || (chat.mode ?? "ai") !== "ai") return "skipped";
   // A newer message arrived: its own job will reply to everything.
   if (chat.lastInboundId !== messageId) return "skipped";
 
   const { shop, products } = await shopContext(sellerId);
-  const history = (await listMessages(sellerId, chatId, HISTORY_TURNS)).map(toTurn);
+  const ctx: Ctx = { sellerId, chat, products, send: sender(sellerId, chat, conn) };
+  if (tap) {
+    const result = await handleTap(ctx, tap);
+    log("assistant answered a tap", { tap: tap.kind });
+    return result;
+  }
+
+  const history = (await listMessages(sellerId, chatId, HISTORY_TURNS)).map((m) => toTurn(m, products));
   let image: { contentType: string; bytes: Uint8Array } | undefined;
   if (msg?.mediaKind === "image" && msg.mediaState === "ready" && msg.mediaKey && msg.mimeType) {
     image = { contentType: msg.mimeType, bytes: await storage.getBytes(msg.mediaKey) };
   }
 
-  const answer = await llm.salesReply({ shop, history, image });
+  const answer = await llm.salesReply({ shop, history, image, cart: cartForAi(chat.cart, products) });
 
   // The seller may have taken over while the AI was thinking.
   const now = await getItem<ChatItem>(sellerId, chatSk(chatId));
   if (!now || (now.mode ?? "ai") !== "ai" || now.lastInboundId !== messageId) return "skipped";
+  ctx.chat.cart = now.cart;
 
-  const target = { to: chat.waId, recipient: chat.waId ? undefined : chat.userId };
-  if (answer.reply) {
-    const wamid = await meta.sendText(conn.phoneNumberId, conn.token, target, answer.reply);
-    await saveOutgoing(sellerId, chat, wamid, answer.reply, { by: "ai" });
+  const notes = answer.cartChanges.length ? await applyCartChanges(ctx, answer) : [];
+
+  if (answer.checkout) {
+    if (answer.reply) await ctx.send.text(answer.reply);
+    return checkout(ctx);
   }
-  for (const id of answer.showProductIds) {
-    const p = products.get(id);
-    if (!p) continue;
-    const text = caption(p);
-    const imageKey = p.imageKeys?.[0];
-    if (imageKey) {
-      const link = await storage.presignGet(imageKey);
-      const wamid = await meta.sendImage(conn.phoneNumberId, conn.token, target, link, text);
-      await saveOutgoing(sellerId, chat, wamid, text, {
-        by: "ai",
-        type: "image",
-        media: { mediaKind: "image", mediaKey: imageKey },
-      });
-    } else {
-      const wamid = await meta.sendText(conn.phoneNumberId, conn.token, target, text);
-      await saveOutgoing(sellerId, chat, wamid, text, { by: "ai" });
-    }
+
+  let replied = false;
+  if (answer.show === "menu" && !answer.handover) {
+    if (!(await sendMenu(ctx, 0, answer.reply || "Here is our menu. Tap View menu to choose."))) return "handed_over";
+    replied = true;
+  }
+  if (answer.reply && !replied) await ctx.send.text(answer.reply);
+  for (const id of answer.showProductIds) await sendProduct(ctx, id);
+  if (answer.cartChanges.length || answer.show === "cart") {
+    await ctx.send.interactive(cartMessage(ctx.chat.cart, products, notes.join("\n") || undefined));
   }
 
   if (answer.handover) {
@@ -187,6 +319,6 @@ export async function runAssistant(job: AssistantJob): Promise<"replied" | "hand
     log("assistant handed over", { products: answer.showProductIds.length });
     return "handed_over";
   }
-  log("assistant replied", { products: answer.showProductIds.length });
+  log("assistant replied", { products: answer.showProductIds.length, show: answer.show, cartChanges: answer.cartChanges.length });
   return "replied";
 }

@@ -177,6 +177,31 @@ export const meta = {
     return id;
   },
 
+  /**
+   * Send a message with reply buttons (max 3) or a tap-to-open list (max 10 rows).
+   * `interactive` is Meta's object as is; build it with lib/storefront.ts, which applies the length limits.
+   */
+  async sendInteractive(
+    phoneNumberId: string,
+    token: string,
+    target: { to?: string; recipient?: string },
+    interactive: Record<string, unknown>,
+  ): Promise<string> {
+    const res = await graph<{ messages?: { id?: string }[] }>("POST", `${phoneNumberId}/messages`, {
+      token,
+      json: {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        ...(target.to ? { to: target.to } : { recipient: target.recipient }),
+        type: "interactive",
+        interactive,
+      },
+    });
+    const id = res.messages?.[0]?.id;
+    if (!id) throw new MetaError(502, undefined, "No message id in send response");
+    return id;
+  },
+
   /** Download a customer's photo, video, voice note or document. */
   async downloadMedia(mediaId: string, token: string, maxBytes: number): Promise<{ bytes: Uint8Array; mimeType: string } | "too_large"> {
     const info = await graph<{ url?: string; mime_type?: string; file_size?: number }>("GET", mediaId, { token });

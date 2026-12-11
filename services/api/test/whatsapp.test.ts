@@ -48,6 +48,7 @@ beforeEach(() => {
     sendText: vi.spyOn(meta, "sendText").mockResolvedValue("wamid.out"),
     markRead: vi.spyOn(meta, "markRead").mockResolvedValue(),
     sendImage: vi.spyOn(meta, "sendImage").mockResolvedValue("wamid.img"),
+    sendInteractive: vi.spyOn(meta, "sendInteractive").mockResolvedValue("wamid.int"),
     downloadMedia: vi.spyOn(meta, "downloadMedia").mockResolvedValue("too_large"),
   };
   logs = (["log", "info", "warn", "error"] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));

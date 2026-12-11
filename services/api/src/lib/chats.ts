@@ -5,6 +5,7 @@ import {
   type ChatView,
   type MediaKind,
   type MessageDirection,
+  type MessageInteractive,
   type MessageMedia,
   type MessageStatus,
   type MessageView,
@@ -57,6 +58,15 @@ export interface ChatItem extends Item {
   mode?: ChatMode;
   needsHuman?: boolean;
   handoverReason?: string;
+  /** What the customer has added to their cart. Prices are always read from the catalogue. */
+  cart?: CartLine[];
+}
+
+export interface CartLine {
+  productId: string;
+  /** Index into the product's variants, when it has options. */
+  variant?: number;
+  quantity: number;
 }
 
 export interface MessageItem extends Item {
@@ -76,6 +86,10 @@ export interface MessageItem extends Item {
   mediaState?: MessageMedia["state"];
   mimeType?: string;
   filename?: string;
+  /** Incoming: the id of the button or list row the customer tapped. */
+  replyId?: string;
+  /** Outgoing: the buttons or list sent with the message. */
+  interactive?: MessageInteractive;
 }
 
 const PREVIEW_LENGTH = 80;
@@ -137,6 +151,7 @@ export async function toMessageView(m: MessageItem): Promise<MessageView> {
     error: m.error,
     by: m.by,
     media,
+    ...(m.interactive ? { interactive: m.interactive } : {}),
   };
 }
 
@@ -151,7 +166,7 @@ export interface WebhookMessage {
   type: string;
   text?: { body?: string };
   button?: { text?: string };
-  interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+  interactive?: { type?: string; button_reply?: { id?: string; title?: string }; list_reply?: { id?: string; title?: string } };
   reaction?: { emoji?: string };
   image?: WebhookMedia;
   video?: WebhookMedia;
@@ -241,7 +256,18 @@ export async function saveIncoming(sellerId: string, m: WebhookMessage, profileN
   const text = messageText(m);
   const media = mediaOf(m);
 
-  const msg: MessageItem = { chatId, id: m.id, direction: "in", type: m.type, text, at, status: "received", ...(media ?? {}) };
+  const replyId = m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id;
+  const msg: MessageItem = {
+    chatId,
+    id: m.id,
+    direction: "in",
+    type: m.type,
+    text,
+    at,
+    status: "received",
+    ...(media ?? {}),
+    ...(replyId ? { replyId: replyId.slice(0, 256) } : {}),
+  };
   try {
     await putItem(sellerId, msgSk(chatId, at, m.id), msg, "create");
   } catch (err) {
@@ -269,6 +295,7 @@ export interface OutgoingExtras {
   by: "ai" | "seller";
   type?: string;
   media?: Pick<MessageItem, "mediaKind" | "mediaKey" | "mimeType">;
+  interactive?: MessageInteractive;
   /** The seller replying by hand takes the chat over from the assistant. */
   takeOver?: boolean;
 }
@@ -302,6 +329,7 @@ export async function saveOutgoing(
     status: "sent",
     by: extras.by,
     ...(extras.media ? { ...extras.media, mediaState: "ready" as const } : {}),
+    ...(extras.interactive ? { interactive: extras.interactive } : {}),
   };
   await putItem(sellerId, sk, msg, "create");
   await putItem(sellerId, wamidSk(wamid), { msgSk: sk }, "upsert");

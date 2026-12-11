@@ -28,11 +28,15 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   secondary:
     "border border-ink-300 bg-white text-ink-900 hover:border-ink-400 hover:bg-ink-50 active:bg-ink-100 " +
     "disabled:text-ink-500",
-  ghost: "text-brand-800 hover:bg-brand-50 active:bg-brand-100 disabled:text-ink-500",
+  ghost:
+    "text-brand-800 hover:bg-brand-50 active:bg-brand-100 disabled:text-ink-500",
 };
 
 /** Classes for anything that should look like a button, including links. */
-export function buttonClass(variant: ButtonVariant = "primary", className = "") {
+export function buttonClass(
+  variant: ButtonVariant = "primary",
+  className = "",
+) {
   return `${BUTTON_BASE} ${BUTTON_VARIANTS[variant]} ${className}`;
 }
 
@@ -41,7 +45,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   loading?: boolean;
 };
 
-export function Button({ variant = "primary", loading, disabled, className = "", children, ...rest }: ButtonProps) {
+export function Button({
+  variant = "primary",
+  loading,
+  disabled,
+  className = "",
+  children,
+  ...rest
+}: ButtonProps) {
   return (
     <button
       {...rest}
@@ -74,13 +85,27 @@ interface FieldProps {
 }
 
 /** Label, optional hint, the control, and its error message right below it. */
-export function Field({ id, label, hint, error, optional, children }: FieldProps) {
+export function Field({
+  id,
+  label,
+  hint,
+  error,
+  optional,
+  children,
+}: FieldProps) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
-        <label htmlFor={id} className="text-[0.9375rem] font-semibold text-ink-900">
+        <label
+          htmlFor={id}
+          className="text-[0.9375rem] font-semibold text-ink-900"
+        >
           {label}
-          {optional && <span className="ml-1.5 text-sm font-normal text-ink-600">optional</span>}
+          {optional && (
+            <span className="ml-1.5 text-sm font-normal text-ink-600">
+              optional
+            </span>
+          )}
         </label>
         {hint && (
           <p id={`${id}-hint`} className="text-sm leading-snug text-ink-600">
@@ -94,9 +119,19 @@ export function Field({ id, label, hint, error, optional, children }: FieldProps
   );
 }
 
-export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
+export function FieldError({
+  id,
+  children,
+}: {
+  id?: string;
+  children: ReactNode;
+}) {
   return (
-    <p id={id} role="alert" className="flex items-start gap-1.5 text-sm font-medium text-red-700">
+    <p
+      id={id}
+      role="alert"
+      className="flex items-start gap-1.5 text-sm font-medium text-red-700"
+    >
       <Icon name="alert" className="mt-px size-4 shrink-0" />
       <span>{children}</span>
     </p>
@@ -104,21 +139,54 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
 }
 
 /** aria props that link a control to its hint and error. */
-export function describedBy(id: string, opts: { hint?: boolean; error?: string }) {
-  const ids = [opts.hint && `${id}-hint`, opts.error && `${id}-error`].filter(Boolean).join(" ");
-  return { "aria-invalid": opts.error ? true : undefined, "aria-describedby": ids || undefined };
+export function describedBy(
+  id: string,
+  opts: { hint?: boolean; error?: string },
+) {
+  const ids = [opts.hint && `${id}-hint`, opts.error && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    "aria-invalid": opts.error ? true : undefined,
+    "aria-describedby": ids || undefined,
+  };
 }
 
 type Tone = "error" | "info" | "success" | "note";
 
-const BANNER_TONES: Record<Tone, { box: string; icon: string; name: IconName }> = {
-  error: { box: "bg-red-50 text-red-900 ring-red-200", icon: "text-red-700", name: "alert" },
-  info: { box: "bg-white text-ink-800 ring-ink-200", icon: "text-ink-600", name: "info" },
-  success: { box: "bg-brand-50 text-brand-950 ring-brand-200", icon: "text-brand-700", name: "check" },
-  note: { box: "bg-marigold-50 text-marigold-950 ring-marigold-200", icon: "text-marigold-700", name: "info" },
+const BANNER_TONES: Record<
+  Tone,
+  { box: string; icon: string; name: IconName }
+> = {
+  error: {
+    box: "bg-red-50 text-red-900 ring-red-200",
+    icon: "text-red-700",
+    name: "alert",
+  },
+  info: {
+    box: "bg-white text-ink-800 ring-ink-200",
+    icon: "text-ink-600",
+    name: "info",
+  },
+  success: {
+    box: "bg-brand-50 text-brand-950 ring-brand-200",
+    icon: "text-brand-700",
+    name: "check",
+  },
+  note: {
+    box: "bg-marigold-50 text-marigold-950 ring-marigold-200",
+    icon: "text-marigold-700",
+    name: "info",
+  },
 };
 
-export function Banner({ tone = "error", children }: { tone?: Tone; children: ReactNode }) {
+export function Banner({
+  tone = "error",
+  children,
+}: {
+  tone?: Tone;
+  children: ReactNode;
+}) {
   const t = BANNER_TONES[tone];
   return (
     <div
@@ -151,7 +219,13 @@ export function LoadingBlock({ label = "Loading…" }: { label?: string }) {
   );
 }
 
-export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function LoadError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
   return (
     <div className="flex flex-col gap-3">
       <Banner>{message}</Banner>
@@ -164,7 +238,32 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
 
 /* ---------- Icons: one consistent 20px, 1.75 stroke set ---------- */
 
-export type IconName = "alert" | "info" | "check" | "plus" | "x" | "camera" | "pencil" | "box" | "arrow-left" | "arrow-right" | "lock" | "sparkle" | "store" | "card" | "chat" | "chats" | "receipt" | "logout" | "file" | "download" | "mic" | "hand" | "video";
+export type IconName =
+  | "alert"
+  | "info"
+  | "check"
+  | "plus"
+  | "x"
+  | "camera"
+  | "pencil"
+  | "box"
+  | "arrow-left"
+  | "arrow-right"
+  | "lock"
+  | "sparkle"
+  | "store"
+  | "card"
+  | "chat"
+  | "chats"
+  | "receipt"
+  | "logout"
+  | "file"
+  | "download"
+  | "mic"
+  | "hand"
+  | "video"
+  | "list"
+  | "pointer";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   alert: (
@@ -188,7 +287,9 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <circle cx="10" cy="10.75" r="2.75" />
     </>
   ),
-  pencil: <path d="M12.5 4.5 15.5 7.5M4 16l.75-3.25L12.5 5l2.5 2.5-7.75 7.75Z" />,
+  pencil: (
+    <path d="M12.5 4.5 15.5 7.5M4 16l.75-3.25L12.5 5l2.5 2.5-7.75 7.75Z" />
+  ),
   box: (
     <>
       <path d="M3.5 6.5 10 3.25l6.5 3.25v7L10 16.75 3.5 13.5Z" />
@@ -203,7 +304,9 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M7 8.75V6.5a3 3 0 0 1 6 0v2.25" />
     </>
   ),
-  sparkle: <path d="M10 3v3M10 14v3M3 10h3M14 10h3M5.5 5.5l1.8 1.8M12.7 12.7l1.8 1.8M14.5 5.5l-1.8 1.8M7.3 12.7l-1.8 1.8" />,
+  sparkle: (
+    <path d="M10 3v3M10 14v3M3 10h3M14 10h3M5.5 5.5l1.8 1.8M12.7 12.7l1.8 1.8M14.5 5.5l-1.8 1.8M7.3 12.7l-1.8 1.8" />
+  ),
   store: (
     <>
       <path d="M3.5 8.25V16.5h13V8.25" />
@@ -217,7 +320,9 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M2.75 8.25h14.5M6 12.25h2.5" />
     </>
   ),
-  chat: <path d="M10 3.25c3.85 0 6.75 2.65 6.75 6.25S13.85 15.75 10 15.75c-.9 0-1.75-.15-2.55-.45L3.75 16.5l1-3.2A5.9 5.9 0 0 1 3.25 9.5c0-3.6 2.9-6.25 6.75-6.25Z" />,
+  chat: (
+    <path d="M10 3.25c3.85 0 6.75 2.65 6.75 6.25S13.85 15.75 10 15.75c-.9 0-1.75-.15-2.55-.45L3.75 16.5l1-3.2A5.9 5.9 0 0 1 3.25 9.5c0-3.6 2.9-6.25 6.75-6.25Z" />
+  ),
   chats: (
     <>
       <path d="M8 3.75c3.05 0 5.25 2 5.25 4.6s-2.2 4.6-5.25 4.6c-.7 0-1.35-.1-1.95-.3L3.25 13.6l.8-2.4a4.4 4.4 0 0 1-1.3-2.85C2.75 5.75 4.95 3.75 8 3.75Z" />
@@ -230,7 +335,9 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M7.75 6.75h4.5M7.75 9.75h4.5M7.75 12.75h2.5" />
     </>
   ),
-  logout: <path d="M8 16.25H5.25a1.5 1.5 0 0 1-1.5-1.5v-9.5a1.5 1.5 0 0 1 1.5-1.5H8M12.5 13.5 16 10l-3.5-3.5M16 10H8" />,
+  logout: (
+    <path d="M8 16.25H5.25a1.5 1.5 0 0 1-1.5-1.5v-9.5a1.5 1.5 0 0 1 1.5-1.5H8M12.5 13.5 16 10l-3.5-3.5M16 10H8" />
+  ),
   file: (
     <>
       <path d="M11.25 2.75H6a1.5 1.5 0 0 0-1.5 1.5v11.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7Z" />
@@ -244,7 +351,15 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M4.75 9.5a5.25 5.25 0 0 0 10.5 0M10 14.75v2.5" />
     </>
   ),
-  hand: <path d="M7 10.5V4.75a1.25 1.25 0 0 1 2.5 0V9.5m0-.5V3.75a1.25 1.25 0 0 1 2.5 0V9.5m0-4.25a1.25 1.25 0 0 1 2.5 0V11.5a5.5 5.5 0 0 1-5.5 5.5h-.4a5 5 0 0 1-4-2l-2.4-3.2a1.3 1.3 0 0 1 2-1.65L7 12" />,
+  hand: (
+    <path d="M7 10.5V4.75a1.25 1.25 0 0 1 2.5 0V9.5m0-.5V3.75a1.25 1.25 0 0 1 2.5 0V9.5m0-4.25a1.25 1.25 0 0 1 2.5 0V11.5a5.5 5.5 0 0 1-5.5 5.5h-.4a5 5 0 0 1-4-2l-2.4-3.2a1.3 1.3 0 0 1 2-1.65L7 12" />
+  ),
+  list: (
+    <path d="M7.5 5.5h8.75M7.5 10h8.75M7.5 14.5h8.75M3.75 5.5h.01M3.75 10h.01M3.75 14.5h.01" />
+  ),
+  pointer: (
+    <path d="M8.5 9.5V4.25a1.25 1.25 0 0 1 2.5 0v5.5l3.6.7a1.75 1.75 0 0 1 1.4 1.95l-.55 3.85a1.5 1.5 0 0 1-1.5 1.3H9.6a1.5 1.5 0 0 1-1.2-.6L5.2 12.7a1.25 1.25 0 0 1 1.9-1.6l1.4 1.4" />
+  ),
   video: (
     <>
       <rect x="2.75" y="5.25" width="10.5" height="9.5" rx="2" />
@@ -253,7 +368,13 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   ),
 };
 
-export function Icon({ name, className = "size-5" }: { name: IconName; className?: string }) {
+export function Icon({
+  name,
+  className = "size-5",
+}: {
+  name: IconName;
+  className?: string;
+}) {
   return (
     <svg
       viewBox="0 0 20 20"

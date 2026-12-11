@@ -15,9 +15,11 @@
  * (curl, since the real Embedded Signup popup needs a live Meta app).
  * Chats: POST /dev/incoming {"text":"Hi","name":"Thandi","from":"27820000001"} pretends a customer
  * messaged the connected number (2222222222); replies are "sent" and read a few seconds later.
- * Add "media":"image"|"audio"|"video"|"document" to pretend they sent a photo, voice note and so on.
- * The assistant answers in-process. Without OPENAI_API_KEY it is a simple keyword bot:
- * "price"/"show"/"have" shows products, "buy"/"order" hands over to you.
+ * Add "media":"image"|"audio"|"video"|"document" to pretend they sent a photo, voice note and so on,
+ * or "tap":"<button or row id>" (with "text" as its label) to pretend they tapped a button: "menu:0", "p:<productId>",
+ * "add:<productId>", "cart", "checkout", "clear".
+ * The assistant answers in-process. Without OPENAI_API_KEY it is a simple keyword bot: hello shows the menu,
+ * "2 <product> please" fills the cart, "cart" shows it, "checkout" orders, "person" hands over to you.
  * Yoco keys are kept in memory; any well-formed key is accepted unless it
  * contains "invalid" (rejected) or "down" (Yoco unreachable).
  *   apps/dashboard/.env.local:
@@ -126,6 +128,7 @@ Object.assign(meta, {
   },
   markRead: async () => {},
   sendImage: async () => `wamid.devimg${Date.now()}`,
+  sendInteractive: async () => `wamid.devint${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
   downloadMedia: async (mediaId: string) => devMedia(mediaId),
 });
 
@@ -169,19 +172,19 @@ if (process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL) {
   llm.salesReply = async ({ shop, history }) => {
     await new Promise((r) => setTimeout(r, 1200));
     const said = (history.at(-1)?.text ?? "").toLowerCase();
-    if (/\b(buy|order|take it)\b/.test(said)) {
-      return { reply: "Lovely! Let me get the owner to confirm your order.", showProductIds: [], handover: true, handoverReason: "Order to confirm: customer wants to buy" };
+    const none = { reply: "", showProductIds: [], handover: false, handoverReason: "", show: "none" as const, cartChanges: [], checkout: false };
+    if (/\b(person|human|owner)\b/.test(said)) {
+      return { ...none, reply: "Sure, the owner will reply soon.", handover: true, handoverReason: "Customer asked for a person" };
     }
-    if (/price|show|have|sell|how much/.test(said)) {
-      const picks = shop.products.slice(0, 2);
-      return {
-        reply: picks.length ? "Here is what we have:" : "We are still adding products. Let me get the owner for you.",
-        showProductIds: picks.map((p) => p.id),
-        handover: picks.length === 0,
-        handoverReason: picks.length ? "" : "Customer asked about products and none are listed",
-      };
+    if (/checkout|pay|that's all|done/.test(said)) return { ...none, reply: "Great, placing your order now.", checkout: true };
+    if (/\bcart\b/.test(said)) return { ...none, show: "cart" as const };
+    const wanted = shop.products.find((p) => said.includes(p.name.toLowerCase().split(" ").at(-1)!));
+    const qty = Number(said.match(/\b(\d{1,2})\b/)?.[1] ?? 1);
+    if (wanted && /add|want|take|please|\d/.test(said)) {
+      return { ...none, reply: `Added ${qty} ${wanted.name} to your cart.`, cartChanges: [{ productId: wanted.id, option: "", quantity: qty }] };
     }
-    return { reply: `Hi! Welcome to ${shop.businessName}. What are you looking for today?`, showProductIds: [], handover: false, handoverReason: "" };
+    if (/price|how much|show/.test(said) && wanted) return { ...none, reply: "Here it is:", showProductIds: [wanted.id] };
+    return { ...none, reply: `Hi! Welcome to ${shop.businessName}. Tap View menu to choose.`, show: "menu" as const };
   };
 }
 
@@ -319,13 +322,15 @@ createServer(async (req, res) => {
 
   // Dev only: pretend a customer messaged the connected WhatsApp number.
   if (url.pathname === "/dev/incoming" && req.method === "POST") {
-    const b = JSON.parse((await readBody(req)) || "{}") as { text?: string; name?: string; from?: string; minutesAgo?: number; media?: "image" | "audio" | "video" | "document" | "big" };
+    const b = JSON.parse((await readBody(req)) || "{}") as { text?: string; name?: string; from?: string; minutesAgo?: number; media?: "image" | "audio" | "video" | "document" | "big"; tap?: string };
     const sellerId = await findSellerIdByPhoneNumberId("2222222222");
     if (!sellerId) return void res.writeHead(409).end("Connect WhatsApp first (dev-code / 1111111111 / 2222222222)");
     const ts = Math.floor(Date.now() / 1000) - Math.round((b.minutesAgo ?? 0) * 60);
     const id = `wamid.in${Date.now()}`;
     const mediaId = `dev.${b.media}.${Date.now()}`;
-    const message: WebhookMessage = !b.media
+    const message: WebhookMessage = b.tap
+      ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "interactive", interactive: { type: "button_reply", button_reply: { id: b.tap, title: b.text ?? b.tap } } }
+      : !b.media
       ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "text", text: { body: b.text ?? "Hi" } }
       : b.media === "image"
         ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "image", image: { id: mediaId, caption: b.text } }

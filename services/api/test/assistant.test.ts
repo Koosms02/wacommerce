@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { handler as worker } from "../src/handlers/assistantWorker";
 import { handler as chats } from "../src/handlers/chats";
 import { chatIdFor, saveIncoming, type WebhookMessage } from "../src/lib/chats";
-import { llm, normaliseSalesReply, type SalesReplyInput } from "../src/lib/llm";
+import { llm, normaliseSalesReply, type SalesReply, type SalesReplyInput } from "../src/lib/llm";
 import { meta } from "../src/lib/meta";
 import { secrets } from "../src/lib/ssm";
 import { installFakeDynamo } from "./helpers/fakeDynamo";
@@ -19,7 +19,7 @@ let db: ReturnType<typeof installFakeDynamo>;
 let s3: ReturnType<typeof installFakeStorage>;
 let logs: MockInstance[];
 let sendText: MockInstance<(typeof meta)["sendText"]>;
-let sendImage: MockInstance<(typeof meta)["sendImage"]>;
+let sendInteractive: MockInstance<(typeof meta)["sendInteractive"]>;
 let downloadMedia: MockInstance<(typeof meta)["downloadMedia"]>;
 let salesReply: MockInstance<(typeof llm)["salesReply"]>;
 
@@ -30,10 +30,10 @@ beforeEach(() => {
   vi.spyOn(secrets, "get").mockResolvedValue("token-a");
   let n = 0;
   sendText = vi.spyOn(meta, "sendText").mockImplementation(async () => `wamid.t${++n}`);
-  sendImage = vi.spyOn(meta, "sendImage").mockImplementation(async () => `wamid.i${++n}`);
+  sendInteractive = vi.spyOn(meta, "sendInteractive").mockImplementation(async () => `wamid.i${++n}`);
   downloadMedia = vi.spyOn(meta, "downloadMedia").mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), mimeType: "image/jpeg" });
   vi.spyOn(meta, "markRead").mockResolvedValue();
-  salesReply = vi.spyOn(llm, "salesReply").mockResolvedValue({ reply: "Hi! How can I help?", showProductIds: [], handover: false, handoverReason: "" });
+  salesReply = vi.spyOn(llm, "salesReply").mockResolvedValue(ai({ reply: "Hi! How can I help?", showProductIds: [], handover: false, handoverReason: "" }));
   logs = (["log", "info", "warn", "error"] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
 
   db.put({ PK: "SELLER#A", SK: "WHATSAPP", status: "CONNECTED", phoneNumberId: PHONE_ID, tokenParamName: "/app/sellers/A/meta-token" });
@@ -48,6 +48,18 @@ afterEach(() => {
   db.restore();
   s3.restore();
   vi.restoreAllMocks();
+});
+
+/** An AI answer with no actions unless given. */
+const ai = (r: Partial<SalesReply>): SalesReply => ({
+  reply: "",
+  showProductIds: [],
+  handover: false,
+  handoverReason: "",
+  show: "none",
+  cartChanges: [],
+  checkout: false,
+  ...r,
 });
 
 let seq = 0;
@@ -78,25 +90,37 @@ describe("assistant", () => {
     expect(msgs.at(-1)).toMatchObject({ direction: "out", by: "ai", text: "Hi! How can I help?" });
   });
 
-  it("shows products as photo cards with catalogue prices (never the AI's)", async () => {
-    salesReply.mockResolvedValue({ reply: "Here you go:", showProductIds: [NECKLACE, EARRINGS], handover: false, handoverReason: "" });
+  it("shows products as cards with catalogue prices (never the AI's) and an Add to cart button", async () => {
+    salesReply.mockResolvedValue(ai({ reply: "Here you go:", showProductIds: [NECKLACE, EARRINGS] }));
     await worker(await customerSays("Show me necklaces and earrings"));
-    expect(sendImage).toHaveBeenCalledTimes(1);
-    const [, , , link, caption] = sendImage.mock.calls[0];
-    expect(link).toContain("sellers/A/uploads/necklace.jpg");
-    expect(caption).toContain("*Blue necklace*");
-    expect(caption).toContain("R180.00");
-    expect(caption).toContain("Glass beads");
-    // No photo: sent as a text card instead.
-    expect(sendText).toHaveBeenLastCalledWith(PHONE_ID, "token-a", expect.anything(), expect.stringContaining("R90.00"));
+    expect(sendInteractive).toHaveBeenCalledTimes(2);
+    const necklace = sendInteractive.mock.calls[0][3] as any;
+    expect(necklace.header.image.link).toContain("sellers/A/uploads/necklace.jpg");
+    expect(necklace.body.text).toContain("*Blue necklace*");
+    expect(necklace.body.text).toContain("R180.00");
+    expect(necklace.body.text).toContain("Glass beads");
+    expect(necklace.action.buttons.map((b: any) => b.reply)).toEqual([
+      { id: `add:${NECKLACE}`, title: "Add to cart" },
+      { id: "cart", title: "View cart" },
+      { id: "menu:0", title: "Menu" },
+    ]);
+    // No photo: no image header.
+    const earrings = sendInteractive.mock.calls[1][3] as any;
+    expect(earrings.header).toBeUndefined();
+    expect(earrings.body.text).toContain("R90.00");
     const msgs = await thread();
-    expect(msgs.find((m: { type: string }) => m.type === "image")).toMatchObject({ by: "ai", media: { kind: "image", state: "ready" } });
+    expect(msgs[2]).toMatchObject({
+      by: "ai",
+      type: "interactive",
+      media: { kind: "image", state: "ready" },
+      interactive: { buttons: ["Add to cart", "View cart", "Menu"] },
+    });
     // Shown in the order they were sent, even within one millisecond.
     expect(msgs.slice(1).map((m: { text: string }) => m.text.split("\n")[0])).toEqual(["Here you go:", "*Blue necklace*", "*Earrings*"]);
   });
 
   it("hands over: tells the customer, flags the chat and stops replying", async () => {
-    salesReply.mockResolvedValue({ reply: "Let me get the owner for you.", showProductIds: [], handover: true, handoverReason: "Order to confirm: 1x Blue necklace" });
+    salesReply.mockResolvedValue(ai({ reply: "Let me get the owner for you.", showProductIds: [], handover: true, handoverReason: "Order to confirm: 1x Blue necklace" }));
     expect(await runFor("I want to buy the blue necklace")).toBeUndefined();
     expect(chat()).toMatchObject({ mode: "human", needsHuman: true, handoverReason: "Order to confirm: 1x Blue necklace" });
     sendText.mockClear();
@@ -137,7 +161,7 @@ describe("assistant", () => {
   it("does not reply if the seller takes over while the AI is thinking", async () => {
     salesReply.mockImplementation(async () => {
       await chats(makeEventFor("PUT /chats/{chatId}/mode", { mode: "human" }));
-      return { reply: "Too late", showProductIds: [], handover: false, handoverReason: "" };
+      return ai({ reply: "Too late" });
     });
     await worker(await customerSays("Hi"));
     expect(sendText).not.toHaveBeenCalled();
@@ -151,7 +175,7 @@ describe("assistant", () => {
   });
 
   it("never logs message text or numbers", async () => {
-    salesReply.mockResolvedValue({ reply: "secret reply", showProductIds: [NECKLACE], handover: true, handoverReason: "secret reason" });
+    salesReply.mockResolvedValue(ai({ reply: "secret reply", showProductIds: [NECKLACE], handover: true, handoverReason: "secret reason" }));
     await worker(await customerSays("my private question"));
     const all = logs.flatMap((l) => l.mock.calls.map((c) => c.join(" "))).join("\n");
     for (const s of ["my private question", "secret reply", "secret reason", CUSTOMER, "token-a"]) expect(all).not.toContain(s);
@@ -200,7 +224,7 @@ describe("normaliseSalesReply", () => {
   it("drops product ids that are not in the catalogue and caps at 3", () => {
     const ids = new Set(["a", "b", "c", "d"]);
     const out = normaliseSalesReply({ reply: " Hi ", showProductIds: ["a", "x", "b", "c", "d"], handover: false, handoverReason: "ignored" }, ids);
-    expect(out).toEqual({ reply: "Hi", showProductIds: ["a", "b", "c"], handover: false, handoverReason: "" });
+    expect(out).toEqual(ai({ reply: "Hi", showProductIds: ["a", "b", "c"] }));
   });
 
   it("always gives a reason when handing over", () => {
@@ -210,7 +234,7 @@ describe("normaliseSalesReply", () => {
 
 describe("chat list", () => {
   it("says the assistant sent the last message, without WhatsApp markers", async () => {
-    salesReply.mockResolvedValue({ reply: "We have *two* items", showProductIds: [], handover: false, handoverReason: "" });
+    salesReply.mockResolvedValue(ai({ reply: "We have *two* items", showProductIds: [], handover: false, handoverReason: "" }));
     await worker(await customerSays("Hi"));
     expect(body(await chats(makeEvent("GET /chats", { sellerId: "A" }))).chats[0]).toMatchObject({
       lastDirection: "out",

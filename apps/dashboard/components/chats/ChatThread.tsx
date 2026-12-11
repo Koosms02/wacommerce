@@ -14,6 +14,7 @@ import {
   MAX_CHAT_TEXT,
   type ChatMode,
   type ChatView,
+  type MessageInteractive,
   type MessageView,
 } from "@wacommerce/shared";
 import { api, usePolling } from "@/lib/api";
@@ -307,6 +308,49 @@ function HandoverNote({ reason }: { reason?: string }) {
   );
 }
 
+/** The buttons or menu the customer saw under an assistant message, shown the way WhatsApp shows them. */
+function SentControls({ interactive }: { interactive: MessageInteractive }) {
+  const row =
+    "flex min-h-10 items-center justify-center gap-1.5 border-t border-brand-200 text-sm font-semibold text-brand-800";
+  if (interactive.list) {
+    const { button, rows } = interactive.list;
+    return (
+      <details className="-mx-3.5 mt-1">
+        <summary
+          className={`${row} cursor-pointer list-none hover:bg-brand-50 [&::-webkit-details-marker]:hidden`}
+        >
+          <Icon name="list" className="size-4" />
+          {button}
+          <span className="font-normal text-ink-600">· {rows.length}</span>
+        </summary>
+        <ul className="border-t border-brand-200 px-3.5 py-1.5">
+          {rows.map((r, i) => (
+            <li key={i} className="py-1.5">
+              <span className="block text-sm font-semibold text-ink-950">
+                {r.title}
+              </span>
+              {r.description && (
+                <span className="block text-xs text-ink-600">
+                  {r.description}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+    );
+  }
+  return (
+    <ul aria-label="Buttons sent" className="-mx-3.5 mt-1">
+      {interactive.buttons?.map((b) => (
+        <li key={b} className={row}>
+          {b}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** WhatsApp's own formatting: *bold*, _italic_, ~strikethrough~. Everything else stays plain text. */
 function formatted(text: string): React.ReactNode[] {
   const parts = text.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g);
@@ -376,11 +420,19 @@ function Bubble({ m, sending = false }: { m: MessageView; sending?: boolean }) {
             Assistant
           </p>
         )}
+        {!out && m.type === "interactive" && (
+          <p className="mb-0.5 flex items-center gap-1 text-xs font-semibold text-ink-600">
+            <Icon name="pointer" className="size-3.5" />
+            Tapped
+          </p>
+        )}
         {m.media && <MessageMedia media={m.media} out={out} />}
         {m.text && (
           <p
             className={`text-[0.9375rem] leading-snug break-words whitespace-pre-wrap ${
-              m.type !== "text" && !m.media && !out ? "text-ink-700 italic" : ""
+              m.type !== "text" && m.type !== "interactive" && !m.media && !out
+                ? "text-ink-700 italic"
+                : ""
             }`}
           >
             {formatted(m.text)}
@@ -395,6 +447,7 @@ function Bubble({ m, sending = false }: { m: MessageView; sending?: boolean }) {
               <Ticks status={m.status} />
             ))}
         </p>
+        {m.interactive && <SentControls interactive={m.interactive} />}
       </div>
       {failed && (
         <p className="mt-1 flex items-center gap-1 text-xs font-medium text-red-800">

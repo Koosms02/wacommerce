@@ -305,6 +305,12 @@ export interface MessageMedia {
   filename?: string;
 }
 
+/** Buttons or a tap-to-open list that the assistant sent with a message (WhatsApp interactive message). */
+export interface MessageInteractive {
+  buttons?: string[];
+  list?: { button: string; rows: { title: string; description?: string }[] };
+}
+
 export interface MessageView {
   id: string;
   direction: MessageDirection;
@@ -318,4 +324,5 @@ export interface MessageView {
   /** Who sent an outgoing message: the assistant or the seller. */
   by?: "ai" | "seller";
   media?: MessageMedia;
+  interactive?: MessageInteractive;
 }
