@@ -36,7 +36,7 @@ confirm_changeset = true
 parameter_overrides = [
   "FromEmail=koos@afriintelligence.co.za",
   "AllowedRedirectUris=http://localhost:3000/auth/callback,https://wacommerce.amplify.app/auth/callback",
-  "TestLoginEmails=koos@afriintelligence.co.za",
+  "TestLoginEmails=koos@afriintelligence.co.za, Linda@afriintelligence",
   "TokenAudience=wacommerce-api",
 ]
 

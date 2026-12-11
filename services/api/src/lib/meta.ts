@@ -9,6 +9,9 @@
  *  - GET/POST /<PHONE_NUMBER_ID>/whatsapp_business_profile
  *  - POST /<APP_ID>/uploads + POST /upload:<id>  (resumable upload, profile photo handle)
  *  - POST /<PHONE_NUMBER_ID>?new_display_name=...
+ *  - POST /<PHONE_NUMBER_ID>/messages  (text: {messaging_product, recipient_type, to|recipient, type, text})
+ *                                      (read: {messaging_product, status: "read", message_id})
+ *    131047 = more than 24 hours since the customer last wrote (checked 2026-12-11).
  * Tokens are only ever sent in headers/bodies to graph.facebook.com and never logged.
  */
 
@@ -37,7 +40,15 @@ type Query = Record<string, string | number | undefined>;
 async function graph<T>(
   method: "GET" | "POST",
   path: string,
-  opts: { token?: string; query?: Query; json?: unknown; headers?: Record<string, string>; body?: BodyInit } = {},
+  opts: {
+    token?: string;
+    query?: Query;
+    json?: unknown;
+    headers?: Record<string, string>;
+    body?: BodyInit;
+    /** Default 10 s. Registration is slower; the Lambda has 29 s in total. */
+    timeoutMs?: number;
+  } = {},
 ): Promise<T> {
   const url = new URL(`${GRAPH}/${version()}/${path}`);
   for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
@@ -51,7 +62,7 @@ async function graph<T>(
 
   let res: Response;
   try {
-    res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(10_000) });
+    res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000) });
   } catch {
     throw new MetaError(0, undefined, "Could not reach Meta");
   }
@@ -111,7 +122,42 @@ export const meta = {
   },
 
   async register(phoneNumberId: string, pin: string, token: string): Promise<void> {
-    await graph("POST", `${phoneNumberId}/register`, { token, json: { messaging_product: "whatsapp", pin } });
+    // Meta often takes more than 10 s to register a number.
+    await graph("POST", `${phoneNumberId}/register`, {
+      token,
+      json: { messaging_product: "whatsapp", pin },
+      timeoutMs: 18_000,
+    });
+  },
+
+  /** Send a text reply. `to` is the phone number; `recipient` the BSUID for username-only users. */
+  async sendText(
+    phoneNumberId: string,
+    token: string,
+    target: { to?: string; recipient?: string },
+    body: string,
+  ): Promise<string> {
+    const res = await graph<{ messages?: { id?: string }[] }>("POST", `${phoneNumberId}/messages`, {
+      token,
+      json: {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        ...(target.to ? { to: target.to } : { recipient: target.recipient }),
+        type: "text",
+        text: { preview_url: false, body },
+      },
+    });
+    const id = res.messages?.[0]?.id;
+    if (!id) throw new MetaError(502, undefined, "No message id in send response");
+    return id;
+  },
+
+  /** Show blue ticks to the customer (also marks earlier messages read). */
+  async markRead(phoneNumberId: string, token: string, messageId: string): Promise<void> {
+    await graph("POST", `${phoneNumberId}/messages`, {
+      token,
+      json: { messaging_product: "whatsapp", status: "read", message_id: messageId },
+    });
   },
 
   async getPhoneNumber(phoneNumberId: string, token: string): Promise<PhoneNumberInfo> {

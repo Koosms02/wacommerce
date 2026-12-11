@@ -45,6 +45,8 @@ beforeEach(() => {
     updateBusinessProfile: vi.spyOn(meta, "updateBusinessProfile").mockResolvedValue(),
     uploadProfilePhoto: vi.spyOn(meta, "uploadProfilePhoto").mockResolvedValue("4::handle"),
     requestDisplayName: vi.spyOn(meta, "requestDisplayName").mockResolvedValue(),
+    sendText: vi.spyOn(meta, "sendText").mockResolvedValue("wamid.out"),
+    markRead: vi.spyOn(meta, "markRead").mockResolvedValue(),
   };
   logs = (["log", "info", "warn", "error"] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
   db.put({ PK: "SELLER#A", SK: "PROFILE", ...validProfile, status: "ONBOARDING" });
@@ -146,6 +148,23 @@ describe("POST /seller/whatsapp/connect", () => {
     const res = await connect();
     expect(res.statusCode).toBe(409);
     expect(body(res).error.message).toMatch(/two-step verification/);
+    expect(db.get("SELLER#A", "WHATSAPP")).toBeUndefined();
+  });
+
+  it("still connects when registration times out but Meta finished it", async () => {
+    m.register.mockRejectedValue(new MetaError(0, undefined, "Could not reach Meta"));
+    m.getPhoneNumber.mockResolvedValue({ id: PHONE, verified_name: "Thandi's Bakes", name_status: "APPROVED", status: "CONNECTED" });
+    const res = await connect();
+    expect(res.statusCode).toBe(200);
+    expect(db.get("SELLER#A", "WHATSAPP")?.status).toBe("CONNECTED");
+  });
+
+  it("asks to try again when registration times out and the number is not ready", async () => {
+    m.register.mockRejectedValue(new MetaError(0, undefined, "Could not reach Meta"));
+    m.getPhoneNumber.mockResolvedValue({ id: PHONE, status: "PENDING" });
+    const res = await connect();
+    expect(res.statusCode).toBe(503);
+    expect(body(res).error.message).toMatch(/try again/);
     expect(db.get("SELLER#A", "WHATSAPP")).toBeUndefined();
   });
 });

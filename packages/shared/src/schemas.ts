@@ -240,3 +240,51 @@ export interface WhatsAppView {
   /** True if Meta could not be reached and the data shown is from our last save. */
   stale?: boolean;
 }
+
+/* ---------- Chats (WhatsApp inbox) ---------- */
+
+/** WhatsApp's limit for a text message body. */
+export const MAX_CHAT_TEXT = 4096;
+
+/** WhatsApp only allows free-form replies within 24 hours of the customer's last message. */
+export const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const ChatMessageInput = z.object({
+  text: z
+    .string({ error: "Type a message" })
+    .trim()
+    .min(1, "Type a message")
+    .max(MAX_CHAT_TEXT, `Keep it under ${MAX_CHAT_TEXT} characters`),
+});
+export type ChatMessageInput = z.infer<typeof ChatMessageInput>;
+
+export type MessageDirection = "in" | "out";
+export type MessageStatus = "received" | "sent" | "delivered" | "read" | "failed";
+
+export interface ChatView {
+  chatId: string;
+  /** Customer's WhatsApp profile name, if they have one. */
+  name?: string;
+  /** Customer's number in international format, when WhatsApp shares it. */
+  phone?: string;
+  lastMessageAt: string;
+  lastPreview: string;
+  lastDirection: MessageDirection;
+  unread: number;
+  /** True while the 24-hour reply window is open. */
+  canReply: boolean;
+  /** When the reply window closes (ISO), if it is open. */
+  replyUntil?: string;
+}
+
+export interface MessageView {
+  id: string;
+  direction: MessageDirection;
+  /** "text", or the WhatsApp type for anything else (image, audio, ...). */
+  type: string;
+  text: string;
+  at: string;
+  status: MessageStatus;
+  /** Why an outgoing message failed, in plain words. */
+  error?: string;
+}

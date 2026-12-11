@@ -42,6 +42,10 @@ Parameters:
     Description: >
       Mirrors NEXT_PUBLIC_FEATURE_WHATSAPP_CONNECT. While "false", the WhatsApp step is optional
       and POST /seller/whatsapp/connect is refused. Turn on once Meta approves us as a Tech Provider.
+  WebhookVerifyTokenParam:
+    Type: String
+    Default: /app/meta-webhook-verify-token
+    Description: SecureString holding the verify token entered in Meta's webhook settings.
   DashboardOrigins:
     Type: CommaDelimitedList
     Description: Allowed CORS origins, for example https://main.xxxx.amplifyapp.com,http://localhost:3000
@@ -404,6 +408,71 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}/whatsapp
       RetentionInDays: 14
 
+  # Meta calls this; it is authenticated by the X-Hub-Signature-256 HMAC, not a JWT.
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /webhooks/whatsapp (incoming WhatsApp messages and delivery statuses)
+      CodeUri: services/api/dist/webhook
+      Timeout: 29
+      Environment:
+        Variables:
+          WEBHOOK_VERIFY_TOKEN_PARAM: !Ref WebhookVerifyTokenParam
+      LoggingConfig:
+        LogGroup: !Ref WebhookLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MetaAppSecretParam}
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${WebhookVerifyTokenParam}
+      Events:
+        Verify:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /webhooks/whatsapp, Auth: { Authorizer: NONE } }
+        Receive:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /webhooks/whatsapp, Auth: { Authorizer: NONE } }
+
+  WebhookLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/webhook
+      RetentionInDays: 14
+
+  ChatsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /chats (WhatsApp inbox, replying by hand)
+      CodeUri: services/api/dist/chats
+      Timeout: 20
+      LoggingConfig:
+        LogGroup: !Ref ChatsLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/sellers/*/meta-token
+      Events:
+        ListChats:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /chats }
+        GetMessages:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/chats/{chatId}/messages" }
+        SendMessage:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/chats/{chatId}/messages" }
+
+  ChatsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/chats
+      RetentionInDays: 14
+
   ImportProductsWorkerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -411,6 +480,9 @@ Resources:
       RetentionInDays: 14
 
 Outputs:
+  WhatsAppWebhookUrl:
+    Description: Callback URL for Meta (App Dashboard > WhatsApp > Configuration)
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhooks/whatsapp
   ApiUrl:
     Description: Base URL for NEXT_PUBLIC_API_BASE_URL
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com

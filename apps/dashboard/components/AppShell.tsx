@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { APP_NAME } from "@/lib/config";
@@ -8,15 +8,15 @@ import { BrandMark, Icon, type IconName } from "./ui";
 
 type NavItem = { href: string; label: string; icon: IconName; soon?: boolean };
 
-/** Main sections after onboarding. Orders and Chats arrive in a later phase. */
+/** Main sections after onboarding. Orders arrive in a later phase. */
 const NAV: NavItem[] = [
+  { href: "/chats", label: "Chats", icon: "chats" },
   { href: "/products", label: "Products", icon: "box" },
   { href: "/profile", label: "Business profile", icon: "store" },
   { href: "/settings", label: "Assistant settings", icon: "sparkle" },
   { href: "/payments", label: "Payments", icon: "card" },
   { href: "/whatsapp", label: "WhatsApp", icon: "chat" },
   { href: "/orders", label: "Orders", icon: "receipt", soon: true },
-  { href: "/chats", label: "Chats", icon: "chats", soon: true },
 ];
 
 function Brand() {
@@ -48,10 +48,41 @@ function SoonBadge() {
   );
 }
 
-/** App frame after onboarding: a sidebar on large screens, a scrollable tab row on phones. */
-export function AppShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+function SidebarNav({ pathname }: { pathname?: string }) {
+  const isActive = (href: string) => Boolean(pathname && (pathname === href || pathname.startsWith(`${href}/`)));
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {NAV.map((item) => (
+        <li key={item.href}>
+          {item.soon ? (
+            <span
+              aria-disabled="true"
+              className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem] font-medium text-ink-600"
+            >
+              <Icon name={item.icon} className="size-5 text-ink-400" />
+              {item.label}
+              <span className="ml-auto">
+                <SoonBadge />
+              </span>
+            </span>
+          ) : (
+            <Link
+              href={item.href}
+              aria-current={isActive(item.href) ? "page" : undefined}
+              className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem] font-medium text-ink-800 transition-colors duration-150 hover:bg-ink-100 hover:text-ink-950 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-600/35 aria-[current=page]:bg-brand-50 aria-[current=page]:font-semibold aria-[current=page]:text-brand-900"
+            >
+              <Icon name={item.icon} className={`size-5 ${isActive(item.href) ? "text-brand-700" : "text-ink-500"}`} />
+              {item.label}
+            </Link>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TabNav({ pathname }: { pathname?: string }) {
+  const isActive = (href: string) => Boolean(pathname && (pathname === href || pathname.startsWith(`${href}/`)));
   const activeTab = useRef<HTMLAnchorElement>(null);
 
   // On phones, bring the current section's tab into view.
@@ -60,6 +91,44 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [pathname]);
 
   return (
+    <ul className="flex w-max gap-2 px-5 pb-3">
+      {NAV.map((item) => (
+        <li key={item.href}>
+          {item.soon ? (
+            <span
+              aria-disabled="true"
+              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-dashed border-ink-300 px-4 text-[0.9375rem] font-medium whitespace-nowrap text-ink-600"
+            >
+              {item.label}
+              <SoonBadge />
+            </span>
+          ) : (
+            <Link
+              ref={isActive(item.href) ? activeTab : undefined}
+              href={item.href}
+              aria-current={isActive(item.href) ? "page" : undefined}
+              className="inline-flex min-h-11 items-center rounded-full border border-ink-300 bg-white px-4 text-[0.9375rem] font-medium whitespace-nowrap text-ink-800 transition-colors duration-150 hover:border-ink-400 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-600/35 aria-[current=page]:border-brand-700 aria-[current=page]:bg-brand-700 aria-[current=page]:font-semibold aria-[current=page]:text-white"
+            >
+              {item.label}
+            </Link>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Reads the URL; kept inside Suspense so pages with dynamic segments can still prerender. */
+function ActiveSidebarNav() {
+  return <SidebarNav pathname={usePathname()} />;
+}
+function ActiveTabNav() {
+  return <TabNav pathname={usePathname()} />;
+}
+
+/** App frame after onboarding: a sidebar on large screens, a scrollable tab row on phones. */
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
     <div className="flex flex-1 flex-col lg:flex-row">
       {/* Large screens: sidebar */}
       <aside className="hidden border-r border-ink-200 bg-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col">
@@ -67,36 +136,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Brand />
         </div>
         <nav aria-label="Main" className="px-3">
-          <ul className="flex flex-col gap-0.5">
-            {NAV.map((item) => (
-              <li key={item.href}>
-                {item.soon ? (
-                  <span
-                    aria-disabled="true"
-                    className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem] font-medium text-ink-600"
-                  >
-                    <Icon name={item.icon} className="size-5 text-ink-400" />
-                    {item.label}
-                    <span className="ml-auto">
-                      <SoonBadge />
-                    </span>
-                  </span>
-                ) : (
-                  <Link
-                    href={item.href}
-                    aria-current={isActive(item.href) ? "page" : undefined}
-                    className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem] font-medium text-ink-800 transition-colors duration-150 hover:bg-ink-100 hover:text-ink-950 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-600/35 aria-[current=page]:bg-brand-50 aria-[current=page]:font-semibold aria-[current=page]:text-brand-900"
-                  >
-                    <Icon
-                      name={item.icon}
-                      className={`size-5 ${isActive(item.href) ? "text-brand-700" : "text-ink-500"}`}
-                    />
-                    {item.label}
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ul>
+          <Suspense fallback={<SidebarNav />}>
+            <ActiveSidebarNav />
+          </Suspense>
         </nav>
         <SignOut className="mt-auto border-t border-ink-200 p-3" />
       </aside>
@@ -108,37 +150,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SignOut />
         </div>
         <nav aria-label="Main" className="no-scrollbar mx-auto max-w-xl overflow-x-auto">
-          <ul className="flex w-max gap-2 px-5 pb-3">
-            {NAV.map((item) => (
-              <li key={item.href}>
-                {item.soon ? (
-                  <span
-                    aria-disabled="true"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-dashed border-ink-300 px-4 text-[0.9375rem] font-medium whitespace-nowrap text-ink-600"
-                  >
-                    {item.label}
-                    <SoonBadge />
-                  </span>
-                ) : (
-                  <Link
-                    ref={isActive(item.href) ? activeTab : undefined}
-                    href={item.href}
-                    aria-current={isActive(item.href) ? "page" : undefined}
-                    className="inline-flex min-h-11 items-center rounded-full border border-ink-300 bg-white px-4 text-[0.9375rem] font-medium whitespace-nowrap text-ink-800 transition-colors duration-150 hover:border-ink-400 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-600/35 aria-[current=page]:border-brand-700 aria-[current=page]:bg-brand-700 aria-[current=page]:font-semibold aria-[current=page]:text-white"
-                  >
-                    {item.label}
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ul>
+          <Suspense fallback={<TabNav />}>
+            <ActiveTabNav />
+          </Suspense>
         </nav>
       </header>
 
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-7 px-5 pt-7 pb-2 sm:pb-12 lg:max-w-2xl lg:px-10 lg:pt-12">
-        <div className="step-enter flex flex-1 flex-col gap-7" key={pathname}>
-          {children}
-        </div>
+        {children}
       </main>
     </div>
   );

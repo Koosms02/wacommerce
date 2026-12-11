@@ -81,3 +81,38 @@ export function focusFirstError(fields: Record<string, string>) {
   const first = Object.keys(fields)[0];
   if (first) document.getElementById(first)?.focus();
 }
+
+/**
+ * Load data and refresh it every `intervalMs` while the tab is visible (saves data on phones).
+ * Refreshes keep the old data on screen; `refresh` reloads now.
+ */
+export function usePolling<T>(path: string, intervalMs: number) {
+  const [state, setState] = useState<{ loading: boolean; data?: T; error?: ApiError }>({ loading: true });
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<T>(path).then((r) => {
+      if (cancelled) return;
+      setState((s) => (r.ok ? { loading: false, data: r.data } : { loading: false, data: s.data, error: r.error }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, tick]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") setTick((t) => t + 1);
+    }, intervalMs);
+    const onVisible = () => document.visibilityState === "visible" && setTick((t) => t + 1);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [intervalMs]);
+
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  return { ...state, refresh };
+}

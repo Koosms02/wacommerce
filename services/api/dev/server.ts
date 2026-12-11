@@ -13,6 +13,8 @@
  * Meta is faked: set FEATURE_WHATSAPP_CONNECT=true in your shell, then connect
  * with code "dev-code", wabaId "1111111111", phoneNumberId "2222222222"
  * (curl, since the real Embedded Signup popup needs a live Meta app).
+ * Chats: POST /dev/incoming {"text":"Hi","name":"Thandi","from":"27820000001"} pretends a customer
+ * messaged the connected number (2222222222); replies are "sent" and read a few seconds later.
  * Yoco keys are kept in memory; any well-formed key is accepted unless it
  * contains "invalid" (rejected) or "down" (Yoco unreachable).
  *   apps/dashboard/.env.local:
@@ -40,6 +42,9 @@ import { yoco } from "../src/lib/yoco";
 import { handler as health } from "../src/handlers/health";
 import { handler as onboarding } from "../src/handlers/onboarding";
 import { handler as seller } from "../src/handlers/seller";
+import { handler as chats } from "../src/handlers/chats";
+import { applyStatus, saveIncoming } from "../src/lib/chats";
+import { findSellerIdByPhoneNumberId } from "../src/lib/db";
 
 const PORT = Number(process.env.PORT ?? 4000);
 process.env.TABLE_NAME = "LocalTable";
@@ -100,6 +105,17 @@ Object.assign(meta, {
   requestDisplayName: async (_id: string, name: string) => {
     devPendingName = name;
   },
+  sendText: async () => {
+    const id = `wamid.dev${Date.now()}`;
+    // Pretend the customer's phone receives and reads it.
+    void findSellerIdByPhoneNumberId("2222222222").then((sellerId) => {
+      if (!sellerId) return;
+      setTimeout(() => void applyStatus(sellerId, { id, status: "delivered" }), 1500);
+      setTimeout(() => void applyStatus(sellerId, { id, status: "read" }), 4000);
+    });
+    return id;
+  },
+  markRead: async () => {},
 });
 
 // AI: real OpenAI if configured in the shell, otherwise a sample extractor.
@@ -134,6 +150,9 @@ const routes: Record<string, { fn: Handler; auth: boolean }> = {
   "GET /products/imports/{importId}": { fn: productImports as Handler, auth: true },
   "POST /products/imports/{importId}/confirm": { fn: productImports as Handler, auth: true },
   "GET /health": { fn: health as Handler, auth: false },
+  "GET /chats": { fn: chats as Handler, auth: true },
+  "GET /chats/{chatId}/messages": { fn: chats as Handler, auth: true },
+  "POST /chats/{chatId}/messages": { fn: chats as Handler, auth: true },
   "GET /onboarding": { fn: onboarding as Handler, auth: true },
   "GET /seller/profile": { fn: seller as Handler, auth: true },
   "PUT /seller/profile": { fn: seller as Handler, auth: true },
@@ -243,6 +262,20 @@ createServer(async (req, res) => {
 <input type=hidden name=state value="${escapeHtml(state)}">
 <input type=hidden name=expires_in value="3600"><noscript><button>Continue</button></noscript></form>`);
     return;
+  }
+
+  // Dev only: pretend a customer messaged the connected WhatsApp number.
+  if (url.pathname === "/dev/incoming" && req.method === "POST") {
+    const b = JSON.parse((await readBody(req)) || "{}") as { text?: string; name?: string; from?: string; minutesAgo?: number };
+    const sellerId = await findSellerIdByPhoneNumberId("2222222222");
+    if (!sellerId) return void res.writeHead(409).end("Connect WhatsApp first (dev-code / 1111111111 / 2222222222)");
+    const ts = Math.floor(Date.now() / 1000) - Math.round((b.minutesAgo ?? 0) * 60);
+    await saveIncoming(
+      sellerId,
+      { from: b.from ?? "27820000001", id: `wamid.in${Date.now()}`, timestamp: String(ts), type: "text", text: { body: b.text ?? "Hi" } },
+      b.name,
+    );
+    return void res.writeHead(200).end("ok");
   }
 
   const match = matchRoute(req.method ?? "GET", url.pathname);

@@ -150,10 +150,21 @@ async function connect(auth: AuthContext, event: AuthedEvent) {
     pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
     await secrets.put(pinParamName, pin, "WhatsApp two-step verification PIN");
   }
-  await call(() => meta.register(phoneNumberId, pin, token));
+  let registerTimedOut = false;
+  try {
+    await meta.register(phoneNumberId, pin, token);
+  } catch (err) {
+    // No answer in time: Meta may still have registered the number. Check below.
+    if (!(err instanceof MetaError && err.status === 0)) throw friendly(err);
+    console.warn(JSON.stringify({ level: "warn", msg: "whatsapp register timed out, checking number status" }));
+    registerTimedOut = true;
+  }
 
   // 5. Read name, review status, number and quality; save with the GSI1 lookup keys.
   const info = await call(() => meta.getPhoneNumber(phoneNumberId, token));
+  if (registerTimedOut && info.status !== "CONNECTED") {
+    throw new HttpError(503, "WHATSAPP_UNAVAILABLE", "WhatsApp is taking long to set up your number. Please try again in a minute.");
+  }
   const now = nowIso();
   const item: Item = {
     wabaId,
