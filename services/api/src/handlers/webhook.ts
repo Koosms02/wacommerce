@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { applyStatus, saveIncoming, type WebhookMessage, type WebhookStatus } from "../lib/chats";
 import { findSellerIdByPhoneNumberId } from "../lib/db";
+import { jobs } from "../lib/jobs";
 import { withHandler, type Result } from "../lib/http";
 import { secrets } from "../lib/ssm";
 
@@ -79,7 +80,14 @@ async function receive(event: APIGatewayProxyEventV2): Promise<Result> {
         const contact = change.value.contacts?.find(
           (c) => (m.from && c.wa_id === m.from) || (m.from_user_id && c.user_id === m.from_user_id),
         );
-        if (await saveIncoming(sellerId, m, contact?.profile?.name)) stored++;
+        const saved = await saveIncoming(sellerId, m, contact?.profile?.name);
+        if (!saved) continue;
+        stored++;
+        // The worker fetches any media and lets the assistant reply (or stays quiet if the seller took over).
+        // A retry would not help (the message is already stored), so log and carry on.
+        await jobs.startAssistant({ sellerId, chatId: saved.chatId, messageId: saved.messageId }).catch((err) =>
+          console.error(JSON.stringify({ level: "error", msg: "assistant start failed", error: (err as Error)?.name })),
+        );
       }
       for (const s of change.value.statuses ?? []) {
         await applyStatus(sellerId, s);

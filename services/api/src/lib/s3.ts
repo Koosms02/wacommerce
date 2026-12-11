@@ -57,6 +57,23 @@ export const storage = {
     }
   },
 
+  /**
+   * View URL that stays the same for an hour (signed at the start of the hour, valid 2 hours),
+   * so pages that refresh often don't re-download photos and voice notes.
+   */
+  async presignGetStable(key: string): Promise<string> {
+    const hour = new Date();
+    hour.setUTCMinutes(0, 0, 0);
+    return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket(), Key: key }), {
+      expiresIn: 2 * 60 * 60,
+      signingDate: hour,
+    });
+  },
+
+  async putBytes(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    await client.send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: bytes, ContentType: contentType }));
+  },
+
   async getBytes(key: string): Promise<Uint8Array> {
     const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
     if (!res.Body) throw new Error("Empty object body");

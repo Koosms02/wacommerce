@@ -12,6 +12,8 @@
  *  - POST /<PHONE_NUMBER_ID>/messages  (text: {messaging_product, recipient_type, to|recipient, type, text})
  *                                      (read: {messaging_product, status: "read", message_id})
  *    131047 = more than 24 hours since the customer last wrote (checked 2026-12-11).
+ *  - POST /<PHONE_NUMBER_ID>/messages  (image: {type: "image", image: {link, caption}})
+ *  - GET  /<MEDIA_ID> -> {url, mime_type, file_size}; GET <url> with the token (url lives ~5 minutes)
  * Tokens are only ever sent in headers/bodies to graph.facebook.com and never logged.
  */
 
@@ -150,6 +152,46 @@ export const meta = {
     const id = res.messages?.[0]?.id;
     if (!id) throw new MetaError(502, undefined, "No message id in send response");
     return id;
+  },
+
+  /** Send a photo by public link (we use a short-lived presigned S3 URL) with a caption. */
+  async sendImage(
+    phoneNumberId: string,
+    token: string,
+    target: { to?: string; recipient?: string },
+    link: string,
+    caption: string,
+  ): Promise<string> {
+    const res = await graph<{ messages?: { id?: string }[] }>("POST", `${phoneNumberId}/messages`, {
+      token,
+      json: {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        ...(target.to ? { to: target.to } : { recipient: target.recipient }),
+        type: "image",
+        image: { link, caption },
+      },
+    });
+    const id = res.messages?.[0]?.id;
+    if (!id) throw new MetaError(502, undefined, "No message id in send response");
+    return id;
+  },
+
+  /** Download a customer's photo, video, voice note or document. */
+  async downloadMedia(mediaId: string, token: string, maxBytes: number): Promise<{ bytes: Uint8Array; mimeType: string } | "too_large"> {
+    const info = await graph<{ url?: string; mime_type?: string; file_size?: number }>("GET", mediaId, { token });
+    if (!info.url) throw new MetaError(502, undefined, "No media url");
+    if ((info.file_size ?? 0) > maxBytes) return "too_large";
+    let res: Response;
+    try {
+      res = await fetch(info.url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+    } catch {
+      throw new MetaError(0, undefined, "Could not reach Meta");
+    }
+    if (!res.ok) throw new MetaError(res.status, undefined, `Media download failed ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > maxBytes) return "too_large";
+    return { bytes, mimeType: info.mime_type ?? res.headers.get("content-type") ?? "application/octet-stream" };
   },
 
   /** Show blue ticks to the customer (also marks earlier messages read). */

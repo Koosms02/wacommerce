@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import {
   REPLY_WINDOW_MS,
+  type ChatMode,
   type ChatView,
+  type MediaKind,
   type MessageDirection,
+  type MessageMedia,
   type MessageStatus,
   type MessageView,
 } from "@wacommerce/shared";
 import { getItem, isConditionFailed, putItem, queryItems, updateItem, type Item } from "./db";
+import { storage } from "./s3";
 
 /**
  * WhatsApp inbox storage. Items live under the seller's own PK:
@@ -19,7 +23,7 @@ import { getItem, isConditionFailed, putItem, queryItems, updateItem, type Item 
 
 export const chatSk = (chatId: string) => `CHAT#${chatId}`;
 const msgPrefix = (chatId: string) => `MSG#${chatId}#`;
-const msgSk = (chatId: string, at: string, wamid: string) => `${msgPrefix(chatId)}${at}#${wamid}`;
+export const msgSk = (chatId: string, at: string, wamid: string) => `${msgPrefix(chatId)}${at}#${wamid}`;
 const wamidSk = (wamid: string) => `WAMID#${wamid}`;
 
 /** Customer key: phone-based wa_id, or the business-scoped user id for username-only users. */
@@ -43,10 +47,16 @@ export interface ChatItem extends Item {
   lastMessageAt: string;
   lastPreview: string;
   lastDirection: MessageDirection;
+  /** Who sent the last outgoing message. */
+  lastBy?: "ai" | "seller";
   lastInboundAt?: string;
   lastInboundId?: string;
   unread: number;
   createdAt: string;
+  /** Missing on older chats: treated as "ai". */
+  mode?: ChatMode;
+  needsHuman?: boolean;
+  handoverReason?: string;
 }
 
 export interface MessageItem extends Item {
@@ -58,10 +68,29 @@ export interface MessageItem extends Item {
   at: string;
   status: MessageStatus;
   error?: string;
+  by?: "ai" | "seller";
+  /** Media: Meta's id (incoming), our S3 copy, and its state. */
+  mediaKind?: MediaKind;
+  mediaId?: string;
+  mediaKey?: string;
+  mediaState?: MessageMedia["state"];
+  mimeType?: string;
+  filename?: string;
 }
 
 const PREVIEW_LENGTH = 80;
-const preview = (text: string) => (text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH - 1)}…` : text);
+
+/** List preview: the text, or a label for media with no caption. */
+export function previewOf(type: string, text: string): string {
+  const isMedia = MEDIA_KINDS.includes(type as MediaKind);
+  if (!text) return TYPE_LABELS[type] ?? "Message";
+  return isMedia ? `${TYPE_LABELS[type]}: ${text}` : text;
+}
+/** One line, without WhatsApp *bold* / _italic_ / ~strike~ markers. */
+const preview = (raw: string) => {
+  const text = raw.replace(/(^|\s)[*_~]+(\S[^*_~]*?)[*_~]+(?=\s|$)/g, "$1$2").replace(/\s+/g, " ").trim();
+  return text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH - 1)}…` : text;
+};
 
 export function replyUntil(chat: Pick<ChatItem, "lastInboundAt">): string | undefined {
   if (!chat.lastInboundAt) return undefined;
@@ -78,21 +107,38 @@ export function toChatView(c: ChatItem): ChatView {
     lastMessageAt: c.lastMessageAt,
     lastPreview: c.lastPreview,
     lastDirection: c.lastDirection,
+    ...(c.lastDirection === "out" && c.lastBy ? { lastBy: c.lastBy } : {}),
     unread: c.unread ?? 0,
     canReply: Boolean(until),
     replyUntil: until,
+    mode: c.mode ?? "ai",
+    needsHuman: Boolean(c.needsHuman),
+    handoverReason: c.handoverReason,
   };
 }
 
-export const toMessageView = (m: MessageItem): MessageView => ({
-  id: m.id,
-  direction: m.direction,
-  type: m.type,
-  text: m.text,
-  at: m.at,
-  status: m.status,
-  error: m.error,
-});
+export async function toMessageView(m: MessageItem): Promise<MessageView> {
+  const media: MessageMedia | undefined = m.mediaKind
+    ? {
+        kind: m.mediaKind,
+        state: m.mediaState ?? "pending",
+        url: m.mediaState === "ready" && m.mediaKey ? await storage.presignGetStable(m.mediaKey) : undefined,
+        mimeType: m.mimeType,
+        filename: m.filename,
+      }
+    : undefined;
+  return {
+    id: m.id,
+    direction: m.direction,
+    type: m.type,
+    text: m.text,
+    at: m.at,
+    status: m.status,
+    error: m.error,
+    by: m.by,
+    media,
+  };
+}
 
 /* ---------- Incoming webhook payload ---------- */
 
@@ -107,9 +153,33 @@ export interface WebhookMessage {
   button?: { text?: string };
   interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
   reaction?: { emoji?: string };
-  image?: { caption?: string };
-  video?: { caption?: string };
-  document?: { caption?: string; filename?: string };
+  image?: WebhookMedia;
+  video?: WebhookMedia;
+  audio?: WebhookMedia & { voice?: boolean };
+  document?: WebhookMedia & { filename?: string };
+  sticker?: WebhookMedia;
+}
+
+interface WebhookMedia {
+  id?: string;
+  mime_type?: string;
+  caption?: string;
+}
+
+const MEDIA_KINDS: MediaKind[] = ["image", "video", "audio", "document", "sticker"];
+
+function mediaOf(m: WebhookMessage) {
+  if (!MEDIA_KINDS.includes(m.type as MediaKind)) return null;
+  const kind = m.type as MediaKind;
+  const media = m[kind];
+  if (!media?.id) return null;
+  return {
+    mediaKind: kind,
+    mediaId: media.id,
+    mediaState: "pending" as const,
+    mimeType: media.mime_type,
+    filename: kind === "document" ? (m.document?.filename ?? undefined) : undefined,
+  };
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -138,13 +208,13 @@ export function messageText(m: WebhookMessage): string {
     case "video":
     case "document": {
       const caption = m[m.type]?.caption;
-      const label = TYPE_LABELS[m.type];
-      return caption ? `${label}: ${caption}` : `${label} (open WhatsApp on your phone to see it)`;
+      return caption ?? "";
     }
+    case "audio":
+    case "sticker":
+      return "";
     default:
-      return TYPE_LABELS[m.type]
-        ? `${TYPE_LABELS[m.type]} (open WhatsApp on your phone to see it)`
-        : "A message this inbox cannot show yet";
+      return TYPE_LABELS[m.type] ?? "A message this inbox cannot show yet";
   }
 }
 
@@ -153,51 +223,107 @@ const secondsToIso = (ts: string) => {
   return new Date(Number.isFinite(n) && n > 0 ? n * 1000 : Date.now()).toISOString();
 };
 
+export interface StoredIncoming {
+  chatId: string;
+  messageId: string;
+  hasMedia: boolean;
+}
+
 /**
- * Store one incoming message and update its chat. Returns false if it was already stored
+ * Store one incoming message and update its chat. Returns null if it was already stored
  * (Meta retries webhooks and can deliver duplicates).
  */
-export async function saveIncoming(sellerId: string, m: WebhookMessage, profileName?: string): Promise<boolean> {
+export async function saveIncoming(sellerId: string, m: WebhookMessage, profileName?: string): Promise<StoredIncoming | null> {
   const ref: CustomerRef = { waId: m.from, userId: m.from_user_id };
-  if (!ref.waId && !ref.userId) return false;
+  if (!ref.waId && !ref.userId) return null;
   const chatId = chatIdFor(ref);
   const at = secondsToIso(m.timestamp);
   const text = messageText(m);
+  const media = mediaOf(m);
 
-  const msg: MessageItem = { chatId, id: m.id, direction: "in", type: m.type, text, at, status: "received" };
+  const msg: MessageItem = { chatId, id: m.id, direction: "in", type: m.type, text, at, status: "received", ...(media ?? {}) };
   try {
     await putItem(sellerId, msgSk(chatId, at, m.id), msg, "create");
   } catch (err) {
-    if (isConditionFailed(err)) return false;
+    if (isConditionFailed(err)) return null;
     throw err;
   }
 
   const existing = await getItem<ChatItem>(sellerId, chatSk(chatId));
   const newer = !existing || at >= existing.lastMessageAt;
   const chat: ChatItem = {
-    ...(existing ?? { chatId, createdAt: new Date().toISOString(), unread: 0 }),
+    ...(existing ?? { chatId, createdAt: new Date().toISOString(), unread: 0, mode: "ai" }),
     chatId,
     waId: ref.waId ?? existing?.waId,
     userId: ref.userId ?? existing?.userId,
     name: profileName || existing?.name,
     unread: (existing?.unread ?? 0) + 1,
-    ...(newer ? { lastMessageAt: at, lastPreview: preview(text), lastDirection: "in" as const } : {}),
+    ...(newer ? { lastMessageAt: at, lastPreview: preview(previewOf(m.type, text)), lastDirection: "in" as const } : {}),
     ...(!existing?.lastInboundAt || at >= existing.lastInboundAt ? { lastInboundAt: at, lastInboundId: m.id } : {}),
   } as ChatItem;
   await putItem(sellerId, chatSk(chatId), chat, "upsert");
-  return true;
+  return { chatId, messageId: m.id, hasMedia: Boolean(media) };
 }
 
-/** Store a reply we sent and update its chat. */
-export async function saveOutgoing(sellerId: string, chat: ChatItem, wamid: string, text: string): Promise<MessageItem> {
-  const at = new Date().toISOString();
+export interface OutgoingExtras {
+  by: "ai" | "seller";
+  type?: string;
+  media?: Pick<MessageItem, "mediaKind" | "mediaKey" | "mimeType">;
+  /** The seller replying by hand takes the chat over from the assistant. */
+  takeOver?: boolean;
+}
+
+// Messages sent one after another (a reply, then product cards) must keep their order,
+// even inside the same millisecond: each gets a later time than the one before.
+let lastOutgoingMs = 0;
+function nextOutgoingAt(): string {
+  lastOutgoingMs = Math.max(Date.now(), lastOutgoingMs + 1);
+  return new Date(lastOutgoingMs).toISOString();
+}
+
+/** Store a message we sent and update its chat. */
+export async function saveOutgoing(
+  sellerId: string,
+  chat: ChatItem,
+  wamid: string,
+  text: string,
+  extras: OutgoingExtras = { by: "seller" },
+): Promise<MessageItem> {
+  const at = nextOutgoingAt();
   const sk = msgSk(chat.chatId, at, wamid);
-  const msg: MessageItem = { chatId: chat.chatId, id: wamid, direction: "out", type: "text", text, at, status: "sent" };
+  const type = extras.type ?? "text";
+  const msg: MessageItem = {
+    chatId: chat.chatId,
+    id: wamid,
+    direction: "out",
+    type,
+    text,
+    at,
+    status: "sent",
+    by: extras.by,
+    ...(extras.media ? { ...extras.media, mediaState: "ready" as const } : {}),
+  };
   await putItem(sellerId, sk, msg, "create");
   await putItem(sellerId, wamidSk(wamid), { msgSk: sk }, "upsert");
-  // Replying means the seller has seen the chat.
-  await updateItem(sellerId, chatSk(chat.chatId), { lastMessageAt: at, lastPreview: preview(text), lastDirection: "out", unread: 0 });
+  await updateItem(sellerId, chatSk(chat.chatId), {
+    lastMessageAt: at,
+    lastPreview: preview(previewOf(type, text)),
+    lastDirection: "out",
+    lastBy: extras.by,
+    // Replying means the seller has seen the chat.
+    ...(extras.by === "seller" ? { unread: 0 } : {}),
+    ...(extras.takeOver ? { mode: "human", needsHuman: false } : {}),
+  });
   return msg;
+}
+
+/** Switch who replies. Either way the "needs you" flag is cleared. */
+export async function setMode(sellerId: string, chatId: string, mode: ChatMode, handoverReason?: string): Promise<void> {
+  await updateItem(sellerId, chatSk(chatId), {
+    mode,
+    needsHuman: Boolean(handoverReason),
+    handoverReason: handoverReason ?? "",
+  });
 }
 
 /* ---------- Delivery status ---------- */

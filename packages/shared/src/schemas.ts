@@ -270,11 +270,39 @@ export interface ChatView {
   lastMessageAt: string;
   lastPreview: string;
   lastDirection: MessageDirection;
+  /** Who sent the last message, when it was outgoing. */
+  lastBy?: "ai" | "seller";
   unread: number;
   /** True while the 24-hour reply window is open. */
   canReply: boolean;
   /** When the reply window closes (ISO), if it is open. */
   replyUntil?: string;
+  /** "ai": the assistant replies. "human": the seller replies; the assistant stays quiet. */
+  mode: ChatMode;
+  /** The assistant handed over and is waiting for the seller. */
+  needsHuman: boolean;
+  /** Why the assistant handed over, in plain words. */
+  handoverReason?: string;
+}
+
+export const CHAT_MODES = ["ai", "human"] as const;
+export type ChatMode = (typeof CHAT_MODES)[number];
+
+export const ChatModeInput = z.object({
+  mode: z.enum(CHAT_MODES, { error: "Choose who replies" }),
+});
+export type ChatModeInput = z.infer<typeof ChatModeInput>;
+
+export type MediaKind = "image" | "video" | "audio" | "document" | "sticker";
+
+export interface MessageMedia {
+  kind: MediaKind;
+  /** "pending" while we fetch it from WhatsApp. */
+  state: "pending" | "ready" | "failed" | "too_large";
+  /** Short-lived link to view or play it, when ready. */
+  url?: string;
+  mimeType?: string;
+  filename?: string;
 }
 
 export interface MessageView {
@@ -287,4 +315,7 @@ export interface MessageView {
   status: MessageStatus;
   /** Why an outgoing message failed, in plain words. */
   error?: string;
+  /** Who sent an outgoing message: the assistant or the seller. */
+  by?: "ai" | "seller";
+  media?: MessageMedia;
 }

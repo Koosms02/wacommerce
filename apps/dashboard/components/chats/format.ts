@@ -1,8 +1,13 @@
 const sameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
 
 export function timeOfDay(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString("en-ZA", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /** "Today", "Yesterday", or "Mon 8 Dec". */
@@ -13,7 +18,11 @@ export function dayLabel(iso: string): string {
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(d, now)) return "Today";
   if (sameDay(d, yesterday)) return "Yesterday";
-  return d.toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short" });
+  return d.toLocaleDateString("en-ZA", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
 }
 
 /** Short time for the chat list: "14:05", "Yesterday", "8 Dec". */

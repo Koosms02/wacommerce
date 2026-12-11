@@ -164,7 +164,7 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
 
 /* ---------- Icons: one consistent 20px, 1.75 stroke set ---------- */
 
-export type IconName = "alert" | "info" | "check" | "plus" | "x" | "camera" | "pencil" | "box" | "arrow-left" | "arrow-right" | "lock" | "sparkle" | "store" | "card" | "chat" | "chats" | "receipt" | "logout";
+export type IconName = "alert" | "info" | "check" | "plus" | "x" | "camera" | "pencil" | "box" | "arrow-left" | "arrow-right" | "lock" | "sparkle" | "store" | "card" | "chat" | "chats" | "receipt" | "logout" | "file" | "download" | "mic" | "hand" | "video";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   alert: (
@@ -231,6 +231,26 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   logout: <path d="M8 16.25H5.25a1.5 1.5 0 0 1-1.5-1.5v-9.5a1.5 1.5 0 0 1 1.5-1.5H8M12.5 13.5 16 10l-3.5-3.5M16 10H8" />,
+  file: (
+    <>
+      <path d="M11.25 2.75H6a1.5 1.5 0 0 0-1.5 1.5v11.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7Z" />
+      <path d="M11.25 2.75V7h4.25M7.5 10.75h5M7.5 13.5h3" />
+    </>
+  ),
+  download: <path d="M10 3.5v9m-3.75-3.75L10 12.5l3.75-3.75M4 16.25h12" />,
+  mic: (
+    <>
+      <rect x="7.25" y="2.75" width="5.5" height="9" rx="2.75" />
+      <path d="M4.75 9.5a5.25 5.25 0 0 0 10.5 0M10 14.75v2.5" />
+    </>
+  ),
+  hand: <path d="M7 10.5V4.75a1.25 1.25 0 0 1 2.5 0V9.5m0-.5V3.75a1.25 1.25 0 0 1 2.5 0V9.5m0-4.25a1.25 1.25 0 0 1 2.5 0V11.5a5.5 5.5 0 0 1-5.5 5.5h-.4a5 5 0 0 1-4-2l-2.4-3.2a1.3 1.3 0 0 1 2-1.65L7 12" />,
+  video: (
+    <>
+      <rect x="2.75" y="5.25" width="10.5" height="9.5" rx="2" />
+      <path d="m13.25 8.75 4-2.25v7l-4-2.25" />
+    </>
+  ),
 };
 
 export function Icon({ name, className = "size-5" }: { name: IconName; className?: string }) {

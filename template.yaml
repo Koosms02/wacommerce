@@ -418,10 +418,12 @@ Resources:
       Environment:
         Variables:
           WEBHOOK_VERIFY_TOKEN_PARAM: !Ref WebhookVerifyTokenParam
+          ASSISTANT_WORKER_FUNCTION: !Ref AssistantWorker
       LoggingConfig:
         LogGroup: !Ref WebhookLogGroup
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - LambdaInvokePolicy: { FunctionName: !Ref AssistantWorker }
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
@@ -452,6 +454,8 @@ Resources:
         LogGroup: !Ref ChatsLogGroup
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        # Presigned links to customer photos, videos and voice notes are signed with this role.
+        - S3ReadPolicy: { BucketName: !Ref UploadBucket }
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
@@ -466,11 +470,42 @@ Resources:
         SendMessage:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/chats/{chatId}/messages" }
+        SetMode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: "/chats/{chatId}/mode" }
 
   ChatsLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}/chats
+      RetentionInDays: 14
+
+  # Started by the webhook for each new customer message: copies media to S3, then lets the AI reply.
+  AssistantWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: AI sales assistant for WhatsApp chats (async)
+      CodeUri: services/api/dist/assistantWorker
+      Timeout: 120
+      MemorySize: 512
+      LoggingConfig:
+        LogGroup: !Ref AssistantWorkerLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - S3CrudPolicy: { BucketName: !Ref UploadBucket }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OpenAiKeyParam}
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/sellers/*/meta-token
+
+  AssistantWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/assistant-worker
       RetentionInDays: 14
 
   ImportProductsWorkerLogGroup:

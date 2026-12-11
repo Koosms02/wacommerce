@@ -47,6 +47,8 @@ beforeEach(() => {
     requestDisplayName: vi.spyOn(meta, "requestDisplayName").mockResolvedValue(),
     sendText: vi.spyOn(meta, "sendText").mockResolvedValue("wamid.out"),
     markRead: vi.spyOn(meta, "markRead").mockResolvedValue(),
+    sendImage: vi.spyOn(meta, "sendImage").mockResolvedValue("wamid.img"),
+    downloadMedia: vi.spyOn(meta, "downloadMedia").mockResolvedValue("too_large"),
   };
   logs = (["log", "info", "warn", "error"] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
   db.put({ PK: "SELLER#A", SK: "PROFILE", ...validProfile, status: "ONBOARDING" });

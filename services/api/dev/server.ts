@@ -15,6 +15,9 @@
  * (curl, since the real Embedded Signup popup needs a live Meta app).
  * Chats: POST /dev/incoming {"text":"Hi","name":"Thandi","from":"27820000001"} pretends a customer
  * messaged the connected number (2222222222); replies are "sent" and read a few seconds later.
+ * Add "media":"image"|"audio"|"video"|"document" to pretend they sent a photo, voice note and so on.
+ * The assistant answers in-process. Without OPENAI_API_KEY it is a simple keyword bot:
+ * "price"/"show"/"have" shows products, "buy"/"order" hands over to you.
  * Yoco keys are kept in memory; any well-formed key is accepted unless it
  * contains "invalid" (rejected) or "down" (Yoco unreachable).
  *   apps/dashboard/.env.local:
@@ -43,7 +46,8 @@ import { handler as health } from "../src/handlers/health";
 import { handler as onboarding } from "../src/handlers/onboarding";
 import { handler as seller } from "../src/handlers/seller";
 import { handler as chats } from "../src/handlers/chats";
-import { applyStatus, saveIncoming } from "../src/lib/chats";
+import { handler as assistantWorker } from "../src/handlers/assistantWorker";
+import { applyStatus, saveIncoming, type WebhookMessage } from "../src/lib/chats";
 import { findSellerIdByPhoneNumberId } from "../src/lib/db";
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -60,11 +64,16 @@ Object.assign(storage, {
   presignGet: s3.presignGet,
   head: s3.head,
   getBytes: s3.getBytes,
+  presignGetStable: s3.presignGet,
+  putBytes: async (key: string, bytes: Uint8Array, contentType: string) => void s3.objects.set(key, { contentType, bytes }),
 });
 
 // Worker runs in-process, a moment later (like an async Lambda invoke).
 jobs.startImport = async (job) => {
   setTimeout(() => void importWorker(job), 500);
+};
+jobs.startAssistant = async (job) => {
+  setTimeout(() => void assistantWorker(job), 100);
 };
 
 // Parameter Store and Yoco stand-ins.
@@ -116,7 +125,33 @@ Object.assign(meta, {
     return id;
   },
   markRead: async () => {},
+  sendImage: async () => `wamid.devimg${Date.now()}`,
+  downloadMedia: async (mediaId: string) => devMedia(mediaId),
 });
+
+/** Stand-in files for /dev/incoming media: a drawn photo, a short tone, and placeholders. */
+function devMedia(mediaId: string): { bytes: Uint8Array; mimeType: string } | "too_large" {
+  const kind = mediaId.split(".")[1];
+  if (kind === "big") return "too_large";
+  if (kind === "image") {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#1f6f4a"/><circle cx="320" cy="240" r="120" fill="#f2b33d"/><text x="320" y="420" font-family="sans-serif" font-size="32" fill="#fff" text-anchor="middle">Customer photo</text></svg>`;
+    return { bytes: new TextEncoder().encode(svg), mimeType: "image/svg+xml" };
+  }
+  if (kind === "audio") return { bytes: toneWav(1.5), mimeType: "audio/wav" };
+  if (kind === "document") return { bytes: new TextEncoder().encode("Order list\n2x necklace\n"), mimeType: "text/plain" };
+  return { bytes: new Uint8Array(16), mimeType: "video/mp4" };
+}
+function toneWav(seconds: number): Uint8Array {
+  const rate = 8000;
+  const n = Math.floor(rate * seconds);
+  const buf = new DataView(new ArrayBuffer(44 + n));
+  const str = (o: number, t: string) => [...t].forEach((c, i) => buf.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); buf.setUint32(4, 36 + n, true); str(8, "WAVEfmt "); buf.setUint32(16, 16, true);
+  buf.setUint16(20, 1, true); buf.setUint16(22, 1, true); buf.setUint32(24, rate, true); buf.setUint32(28, rate, true);
+  buf.setUint16(32, 1, true); buf.setUint16(34, 8, true); str(36, "data"); buf.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) buf.setUint8(44 + i, 128 + Math.round(40 * Math.sin((2 * Math.PI * 440 * i) / rate)));
+  return new Uint8Array(buf.buffer);
+}
 
 // AI: real OpenAI if configured in the shell, otherwise a sample extractor.
 if (process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL) {
@@ -131,6 +166,23 @@ if (process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL) {
     ]);
   };
   console.log("AI import: sample extractor (set OPENAI_API_KEY and OPENAI_MODEL to use OpenAI)");
+  llm.salesReply = async ({ shop, history }) => {
+    await new Promise((r) => setTimeout(r, 1200));
+    const said = (history.at(-1)?.text ?? "").toLowerCase();
+    if (/\b(buy|order|take it)\b/.test(said)) {
+      return { reply: "Lovely! Let me get the owner to confirm your order.", showProductIds: [], handover: true, handoverReason: "Order to confirm: customer wants to buy" };
+    }
+    if (/price|show|have|sell|how much/.test(said)) {
+      const picks = shop.products.slice(0, 2);
+      return {
+        reply: picks.length ? "Here is what we have:" : "We are still adding products. Let me get the owner for you.",
+        showProductIds: picks.map((p) => p.id),
+        handover: picks.length === 0,
+        handoverReason: picks.length ? "" : "Customer asked about products and none are listed",
+      };
+    }
+    return { reply: `Hi! Welcome to ${shop.businessName}. What are you looking for today?`, showProductIds: [], handover: false, handoverReason: "" };
+  };
 }
 
 type Handler = (event: never) => Promise<APIGatewayProxyStructuredResultV2>;
@@ -153,6 +205,7 @@ const routes: Record<string, { fn: Handler; auth: boolean }> = {
   "GET /chats": { fn: chats as Handler, auth: true },
   "GET /chats/{chatId}/messages": { fn: chats as Handler, auth: true },
   "POST /chats/{chatId}/messages": { fn: chats as Handler, auth: true },
+  "PUT /chats/{chatId}/mode": { fn: chats as Handler, auth: true },
   "GET /onboarding": { fn: onboarding as Handler, auth: true },
   "GET /seller/profile": { fn: seller as Handler, auth: true },
   "PUT /seller/profile": { fn: seller as Handler, auth: true },
@@ -266,15 +319,23 @@ createServer(async (req, res) => {
 
   // Dev only: pretend a customer messaged the connected WhatsApp number.
   if (url.pathname === "/dev/incoming" && req.method === "POST") {
-    const b = JSON.parse((await readBody(req)) || "{}") as { text?: string; name?: string; from?: string; minutesAgo?: number };
+    const b = JSON.parse((await readBody(req)) || "{}") as { text?: string; name?: string; from?: string; minutesAgo?: number; media?: "image" | "audio" | "video" | "document" | "big" };
     const sellerId = await findSellerIdByPhoneNumberId("2222222222");
     if (!sellerId) return void res.writeHead(409).end("Connect WhatsApp first (dev-code / 1111111111 / 2222222222)");
     const ts = Math.floor(Date.now() / 1000) - Math.round((b.minutesAgo ?? 0) * 60);
-    await saveIncoming(
-      sellerId,
-      { from: b.from ?? "27820000001", id: `wamid.in${Date.now()}`, timestamp: String(ts), type: "text", text: { body: b.text ?? "Hi" } },
-      b.name,
-    );
+    const id = `wamid.in${Date.now()}`;
+    const mediaId = `dev.${b.media}.${Date.now()}`;
+    const message: WebhookMessage = !b.media
+      ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "text", text: { body: b.text ?? "Hi" } }
+      : b.media === "image"
+        ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "image", image: { id: mediaId, caption: b.text } }
+        : b.media === "audio"
+          ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "audio", audio: { id: mediaId, voice: true } }
+          : b.media === "document"
+            ? { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "document", document: { id: mediaId, filename: "order-list.txt", caption: b.text } }
+            : { from: b.from ?? "27820000001", id, timestamp: String(ts), type: "video", video: { id: mediaId, caption: b.text } };
+    const saved = await saveIncoming(sellerId, message, b.name);
+    if (saved) await jobs.startAssistant({ sellerId, chatId: saved.chatId, messageId: saved.messageId });
     return void res.writeHead(200).end("ok");
   }
 

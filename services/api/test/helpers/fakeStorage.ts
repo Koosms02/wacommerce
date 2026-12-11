@@ -11,6 +11,10 @@ export function installFakeStorage() {
     vi.spyOn(storage, "presignGet").mockImplementation(mem.presignGet),
     vi.spyOn(storage, "head").mockImplementation(mem.head),
     vi.spyOn(storage, "getBytes").mockImplementation(mem.getBytes),
+    vi.spyOn(storage, "presignGetStable").mockImplementation(mem.presignGet),
+    vi.spyOn(storage, "putBytes").mockImplementation(async (key, bytes, contentType) => {
+      mem.objects.set(key, { contentType, bytes });
+    }),
   ];
   return {
     ...mem,

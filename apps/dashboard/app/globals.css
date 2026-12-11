@@ -102,8 +102,14 @@ h1, h2, h3 {
   from { opacity: 0; transform: scale(0.6); }
 }
 
+.lightbox[open] {
+  animation: lightbox-in 0.2s var(--ease-out-quart) both;
+}
+@keyframes lightbox-in {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .step-enter, .tick-in { animation: none; }
+  .step-enter, .tick-in, .lightbox[open] { animation: none; }
   .skeleton { animation: none; }
 }
 

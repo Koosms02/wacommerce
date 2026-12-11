@@ -1,4 +1,4 @@
-import { ChatMessageInput } from "@wacommerce/shared";
+import { ChatMessageInput, ChatModeInput } from "@wacommerce/shared";
 import { getAuth, type AuthContext, type AuthedEvent } from "../lib/auth";
 import {
   CHAT_ID_RE,
@@ -7,6 +7,7 @@ import {
   listMessages,
   replyUntil,
   saveOutgoing,
+  setMode,
   toChatView,
   toMessageView,
   type ChatItem,
@@ -21,7 +22,9 @@ import { secrets } from "../lib/ssm";
  * Inbox for the seller's WhatsApp number (replying by hand).
  *  GET  /chats                       conversations, newest first
  *  GET  /chats/{chatId}/messages     one conversation; marks it read
- *  POST /chats/{chatId}/messages     send a text reply (only within 24 h of the customer's last message)
+ *  POST /chats/{chatId}/messages     send a text reply (only within 24 h of the customer's last message);
+ *                                    replying by hand takes the chat over from the assistant
+ *  PUT  /chats/{chatId}/mode         {mode: "human"} take over, {mode: "ai"} hand back to the assistant
  * Staff may chat too, so no owner check. Never logs phone numbers or message text.
  */
 
@@ -58,7 +61,7 @@ async function getMessages(auth: AuthContext, event: AuthedEvent) {
       }
     }
   }
-  return json(200, { chat: toChatView(chat), messages: messages.map(toMessageView) });
+  return json(200, { chat: toChatView(chat), messages: await Promise.all(messages.map(toMessageView)) });
 }
 
 async function send(auth: AuthContext, event: AuthedEvent) {
@@ -87,8 +90,15 @@ async function send(auth: AuthContext, event: AuthedEvent) {
     throw err;
   }
 
-  const msg = await saveOutgoing(auth.sellerId, chat, wamid, text);
-  return json(201, { message: toMessageView(msg) });
+  const msg = await saveOutgoing(auth.sellerId, chat, wamid, text, { by: "seller", takeOver: true });
+  return json(201, { message: await toMessageView(msg) });
+}
+
+async function changeMode(auth: AuthContext, event: AuthedEvent) {
+  const chat = await loadChat(auth, event);
+  const { mode } = parseBody(event, ChatModeInput);
+  await setMode(auth.sellerId, chat.chatId, mode);
+  return json(200, { chat: toChatView({ ...chat, mode, needsHuman: false, handoverReason: "" }) });
 }
 
 export const handler = withHandler<AuthedEvent>(async (event) => {
@@ -100,6 +110,8 @@ export const handler = withHandler<AuthedEvent>(async (event) => {
       return getMessages(auth, event);
     case "POST /chats/{chatId}/messages":
       return send(auth, event);
+    case "PUT /chats/{chatId}/mode":
+      return changeMode(auth, event);
     default:
       throw notFound();
   }
