@@ -3,6 +3,7 @@ import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handler } from "../src/handler";
 import { mailer } from "../src/mailer";
+import { testLogin } from "../src/testLogin";
 import { store, type CodeRecord, type Store } from "../src/store";
 import { resetKeyCache, signer } from "../src/tokens";
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   process.env.ALLOWED_REDIRECT_URIS = `${DASHBOARD}, http://localhost:3000/auth/callback`;
   process.env.TOKEN_TTL_SECONDS = "43200";
   delete process.env.ISSUER;
+  delete process.env.TEST_LOGIN_EMAILS;
   installFakeStore();
   sent = [];
   vi.spyOn(mailer, "sendCode").mockImplementation(async (to, code) => {
@@ -370,5 +372,38 @@ describe("errors and logging", () => {
 
   it("returns 404 for unknown routes", async () => {
     expect((await call("GET /nope")).status).toBe(404);
+  });
+});
+
+describe("test sign-in (testing only)", () => {
+  beforeEach(() => {
+    process.env.TEST_LOGIN_EMAILS = "tester@example.co.za, Other@Example.co.za";
+    vi.spyOn(testLogin, "code").mockResolvedValue("424242");
+  });
+
+  it("signs a listed email in with the fixed code and sends no email", async () => {
+    expect((await requestCode("Tester@example.co.za")).status).toBe(200);
+    expect(sent).toHaveLength(0);
+    const res = await verify("424242", "tester@example.co.za");
+    expect(res.status).toBe(200);
+    expect(decode(extractToken(res.body)).payload.email).toBe("tester@example.co.za");
+  });
+
+  it("still limits tries on the fixed code", async () => {
+    await requestCode("tester@example.co.za");
+    for (let i = 0; i < 5; i++) await verify("000000", "tester@example.co.za");
+    expect((await verify("424242", "tester@example.co.za")).status).not.toBe(200);
+  });
+
+  it("emails a random code to everyone else", async () => {
+    await requestCode("thandi@example.co.za");
+    expect(sent).toHaveLength(1);
+    expect((await verify("424242")).status).not.toBe(200);
+  });
+
+  it("falls back to an emailed code when the test code is not set up", async () => {
+    vi.spyOn(testLogin, "code").mockResolvedValue(null);
+    await requestCode("tester@example.co.za");
+    expect(sent).toHaveLength(1);
   });
 });

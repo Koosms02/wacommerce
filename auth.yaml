@@ -26,6 +26,16 @@ Parameters:
     MinValue: 300
     MaxValue: 43200
     Description: Access token lifetime (the dashboard keeps the session cookie for at most 12 hours).
+  TestLoginEmails:
+    Type: String
+    Default: ""
+    Description: >
+      TESTING ONLY. Comma-separated emails that sign in with the fixed code stored in
+      TestCodeParam instead of an emailed code. Leave empty in production.
+  TestCodeParam:
+    Type: String
+    Default: /app/auth-test-code
+    Description: SecureString parameter holding the 6-digit test code.
 
 Resources:
   AuthTable:
@@ -100,9 +110,14 @@ Resources:
           TOKEN_TTL_SECONDS: !Ref TokenTtlSeconds
           FROM_EMAIL: !Ref FromEmail
           ALLOWED_REDIRECT_URIS: !Join [",", !Ref AllowedRedirectUris]
+          TEST_LOGIN_EMAILS: !Ref TestLoginEmails
+          TEST_CODE_PARAM: !Ref TestCodeParam
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref AuthTable }
         - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TestCodeParam}
             - Effect: Allow
               Action: [kms:Sign, kms:GetPublicKey]
               Resource: !GetAtt SigningKey.Arn

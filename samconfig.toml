@@ -18,8 +18,8 @@ parameter_overrides = [
   "OpenAiModel=gpt-6-luna",
   "MetaGraphVersion=v27.0",
   "MetaAppId=2497661517392516",
-  "WhatsAppConnectEnabled=false",
-  "DashboardOrigins=http://localhost:3000",
+  "WhatsAppConnectEnabled=true",
+  "DashboardOrigins=http://localhost:3000,https://wacommerce.amplify.app",
 ]
 
 # Sign-in service. Deploy FIRST: npm run deploy:auth
@@ -35,7 +35,8 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 parameter_overrides = [
   "FromEmail=koos@afriintelligence.co.za",
-  "AllowedRedirectUris=http://localhost:3000/auth/callback",
+  "AllowedRedirectUris=http://localhost:3000/auth/callback,https://wacommerce.amplify.app/auth/callback",
+  "TestLoginEmails=koos@afriintelligence.co.za",
   "TokenAudience=wacommerce-api",
 ]
 

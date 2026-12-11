@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 import { LIMITS } from "./config";
 import { mailer } from "./mailer";
 import { store } from "./store";
+import { testLogin } from "./testLogin";
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -26,7 +27,9 @@ export async function requestCode(email: string): Promise<RequestResult> {
   const sendCount = sameWindow ? prev.sendCount : 0;
   if (sendCount >= LIMITS.maxSendsPerHour) return "limited";
 
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  // Testing only: listed emails get the fixed test code and no email is sent.
+  const fixedCode = testLogin.isTestEmail(email) ? await testLogin.code() : null;
+  const code = fixedCode ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   const salt = randomBytes(16).toString("base64url");
   await store.putCode({
     email,
@@ -38,6 +41,10 @@ export async function requestCode(email: string): Promise<RequestResult> {
     sendCount: sendCount + 1,
     windowStart: sameWindow ? prev.windowStart : now,
   });
+  if (fixedCode) {
+    console.warn(JSON.stringify({ event: "test_login_code_issued" }));
+    return "sent";
+  }
   try {
     await mailer.sendCode(email, code);
   } catch (err) {
