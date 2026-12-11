@@ -6,34 +6,108 @@
   --font-display: var(--font-bricolage), var(--font-geist-sans), system-ui, sans-serif;
 }
 
-/* Brand: a deep, trustworthy green. Light theme only, for readable forms in sunlight. */
+/*
+ * Design tokens. See PRODUCT.md for the why.
+ * Light theme only: sellers set up on phones, often outdoors in bright light.
+ *
+ * brand     deep, trustworthy green (primary actions, selection, progress)
+ * marigold  warm accent (milestones, highlights) and the "take note" tone; text on it is always ink
+ * ink       neutrals tinted a touch toward the brand green, so greys never look cold or dirty
+ */
 @theme {
   --color-brand-50: #eef7f1;
   --color-brand-100: #d6ecdd;
   --color-brand-200: #aed8bd;
+  --color-brand-300: #7dbf97;
+  --color-brand-400: #4c9f6f;
+  --color-brand-500: #2f8a57;
   --color-brand-600: #1f7a4a;
   --color-brand-700: #17633b;
   --color-brand-800: #124f2f;
   --color-brand-900: #0d3b23;
+  --color-brand-950: #082616;
+
   --color-marigold: #f2b544;
+  --color-marigold-50: #fef8ec;
+  --color-marigold-100: #fcedcc;
+  --color-marigold-200: #f9db9b;
+  --color-marigold-300: #f5c66a;
+  --color-marigold-400: #f2b544;
+  --color-marigold-600: #c98a1a;
+  --color-marigold-700: #9a6512;
+  --color-marigold-800: #6f4810;
+  --color-marigold-900: #4f340d;
+  --color-marigold-950: #2e1e07;
+
+  --color-ink-50: oklch(0.985 0.004 160);
+  --color-ink-100: oklch(0.965 0.006 160);
+  --color-ink-200: oklch(0.925 0.008 160);
+  --color-ink-300: oklch(0.865 0.011 160);
+  --color-ink-400: oklch(0.7 0.013 160);
+  --color-ink-500: oklch(0.545 0.014 160);
+  --color-ink-600: oklch(0.465 0.015 160);
+  --color-ink-700: oklch(0.38 0.016 160);
+  --color-ink-800: oklch(0.3 0.016 160);
+  --color-ink-900: oklch(0.225 0.015 160);
+  --color-ink-950: oklch(0.165 0.012 160);
+
+  --shadow-raise: 0 1px 2px oklch(0.225 0.015 160 / 0.06), 0 2px 6px oklch(0.225 0.015 160 / 0.05);
+  --shadow-lift: 0 -1px 0 oklch(0.225 0.015 160 / 0.06), 0 -6px 8px -6px oklch(0.225 0.015 160 / 0.1);
+
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 html {
   -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--color-stone-50);
-  color: var(--color-stone-900);
+  background: var(--color-ink-50);
+  color: var(--color-ink-900);
   font-family: var(--font-sans), system-ui, sans-serif;
 }
 
-/* ---------- Landing page (app/page.tsx) ---------- */
-.lp-paper {
-  background-color: #f7f1e6;
-  background-image: radial-gradient(circle at 85% 0%, rgb(242 181 68 / 0.18), transparent 45%),
-    radial-gradient(circle at 0% 40%, rgb(31 122 74 / 0.08), transparent 40%);
+h1, h2, h3 {
+  text-wrap: balance;
 }
+
+/* ---------- App (dashboard and onboarding) ---------- */
+
+/* Each wizard step settles in, so moving between steps reads as progress. */
+.step-enter {
+  animation: step-enter 0.24s var(--ease-out-quart) both;
+}
+@keyframes step-enter {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+/* Loading placeholders. */
+.skeleton {
+  border-radius: 0.5rem;
+  background: linear-gradient(90deg, var(--color-ink-100) 0%, var(--color-ink-200) 50%, var(--color-ink-100) 100%);
+  background-size: 200% 100%;
+  animation: skeleton 1.4s ease-in-out infinite;
+}
+@keyframes skeleton {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+/* A short pop when something is chosen or completed. */
+.tick-in {
+  animation: tick-in 0.22s var(--ease-out-quart) both;
+}
+@keyframes tick-in {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-enter, .tick-in { animation: none; }
+  .skeleton { animation: none; }
+}
+
+/* ---------- Landing page (app/page.tsx) ---------- */
 .lp-dots {
   background-image: radial-gradient(rgb(255 255 255 / 0.09) 1px, transparent 1px);
   background-size: 18px 18px;
@@ -41,13 +115,24 @@ body {
 .lp-rise { animation: lp-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .lp-pop { animation: lp-pop 0.45s cubic-bezier(0.3, 1.4, 0.5, 1) both; transform-origin: bottom; }
 .lp-draw path { stroke-dasharray: 1; animation: lp-draw 0.9s 0.6s ease-out both; }
-.lp-marquee { animation: lp-marquee 28s linear infinite; }
+.lp-marquee { animation: lp-marquee 32s linear infinite; }
+.lp-fade { animation: lp-fade 0.25s cubic-bezier(0.25, 1, 0.5, 1) both; }
 
 @keyframes lp-rise { from { opacity: 0; transform: translateY(18px); } }
 @keyframes lp-pop { from { opacity: 0; transform: translateY(8px) scale(0.92); } }
 @keyframes lp-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes lp-marquee { to { transform: translateX(-50%); } }
+@keyframes lp-fade { from { opacity: 0; transform: translateY(6px); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .lp-rise, .lp-pop, .lp-draw path, .lp-marquee { animation: none; }
+  .lp-rise, .lp-pop, .lp-draw path, .lp-marquee, .lp-fade { animation: none; }
+  html { scroll-behavior: auto; }
+}
+
+/* Horizontal nav rows on phones: scroll without a visible bar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

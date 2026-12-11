@@ -143,6 +143,12 @@ per email; the API is throttled to 10 requests/second. Tokens are only ever post
 
 Local development does not need this service: `npm run dev:api` has its own fake sign-in page.
 
+**Testing shortcut (skip the email code against the deployed stacks):** `npm run dev:token [sellerId]`
+signs a real 12-hour token with the KMS key (uses your AWS login, profile `developer_afri`) and saves it in
+`apps/dashboard/.env.local` as `DEV_ACCESS_TOKEN`. With `npm run dev`, "Sign in" then uses it directly.
+Only `next dev` reads it; production builds ignore it. Run it again when the token expires, or with another
+seller ID to test a second seller. Never set `DEV_ACCESS_TOKEN` in Amplify.
+
 ### Deploying the sign-in service
 
 1. **Verify a sender address in SES** (af-south-1), for example your own email for now:
@@ -211,11 +217,19 @@ You get an email at 80% of actual spend and when the forecast passes USD 10.
 
 ## Deploying the dashboard (Amplify Hosting)
 
-1. In the Amplify console, create an app from this repository and branch.
+Amplify Hosting is not offered in af-south-1, so the dashboard is hosted in **eu-west-1 (Ireland)**.
+Only the sign-in hand-off and the API pass-through run there; the API, data and secrets stay in
+af-south-1, and static pages are served from CloudFront edge locations.
+
+1. In the Amplify console (region eu-west-1), create an app from this repository and branch.
 2. Amplify detects the monorepo from `amplify.yml`. Set the environment variable
    `AMPLIFY_MONOREPO_APP_ROOT=apps/dashboard`.
 3. Add every `NEXT_PUBLIC_*` variable from the table above.
-4. Deploy, then add the Amplify domain to the `DashboardOrigins` parameter and run `npm run deploy:api` again.
+4. Deploy, then add the Amplify domain to `DashboardOrigins` (API) and
+   `https://<amplify-domain>/auth/callback` to `AllowedRedirectUris` (sign-in service) in
+   `samconfig.toml`, and run `npm run deploy:api` and `npm run deploy:auth`.
+5. `NEXT_PUBLIC_*` values are baked in at build time: redeploy in Amplify after changing them.
+   Never set `DEV_ACCESS_TOKEN` or `DEV_TUNNEL_HOST` in Amplify.
 
 ## API routes (so far)
 

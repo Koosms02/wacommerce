@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { MAX_UPLOAD_FILES, type ImportView, type ProductView } from "@wacommerce/shared";
 import { api, focusFirstError } from "@/lib/api";
 import { checkFiles, formatBytes, prepareFile, uploadFiles, type PreparedFile } from "@/lib/upload";
-import { Banner, Button, Spinner } from "@/components/ui";
+import { Banner, Button, Icon, Spinner } from "@/components/ui";
 import { ProductFields } from "./ProductFields";
 import { toFormState, toProductInput, type ProductFormState } from "./productForm";
 
@@ -93,7 +93,7 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
     const total = phase.progress.reduce((a, b) => a + b, 0) / Math.max(1, phase.progress.length);
     return (
       <Working title="Uploading your files…" detail={`${Math.round(total * 100)}%`}>
-        <div className="h-2 w-full overflow-hidden rounded-full bg-stone-200">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-ink-200">
           <div className="h-full bg-brand-600 transition-[width]" style={{ width: `${total * 100}%` }} />
         </div>
       </Working>
@@ -104,7 +104,7 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
   }
   if (phase.k === "failed") {
     return (
-      <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-ink-200 bg-white p-4">
         <Banner>{phase.message}</Banner>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setPhase({ k: "pick" })}>Try again</Button>
@@ -120,10 +120,10 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
   }
 
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
+    <div className="flex flex-col gap-4 rounded-2xl border border-ink-200 bg-white p-4 sm:p-5">
       <div>
         <h2 className="text-lg font-bold">Upload photos or a price list</h2>
-        <p className="text-sm text-stone-600">
+        <p className="text-sm text-ink-600">
           Photos of your products, a menu, a price list or a PDF catalogue. Up to {MAX_UPLOAD_FILES} files.
           Clear photos with visible prices work best.
         </p>
@@ -132,10 +132,10 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
       {files.length > 0 && (
         <ul className="flex flex-col gap-1">
           {files.map((f, i) => (
-            <li key={i} className="flex min-h-12 items-center gap-3 rounded-lg bg-stone-50 px-3">
+            <li key={i} className="flex min-h-12 items-center gap-3 rounded-lg bg-ink-50 px-3">
               <span aria-hidden>{f.contentType === "application/pdf" ? "📄" : "🖼️"}</span>
               <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-              <span className="text-xs text-stone-500">{formatBytes(f.blob.size)}</span>
+              <span className="text-xs text-ink-600">{formatBytes(f.blob.size)}</span>
               <button
                 type="button"
                 aria-label={`Remove ${f.name}`}
@@ -144,9 +144,9 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
                   setFiles(next);
                   setPickError(checkFiles(next));
                 }}
-                className="flex size-10 items-center justify-center rounded-lg text-lg text-stone-500 hover:bg-stone-200"
+                className="flex size-11 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-ink-200 hover:text-ink-900"
               >
-                ×
+                <Icon name="x" className="size-5" />
               </button>
             </li>
           ))}
@@ -188,12 +188,12 @@ export function ImportFlow({ onDone, onCancel }: { onDone: (saved: ProductView[]
 
 function Working({ title, detail, children }: { title: string; detail: string; children?: React.ReactNode }) {
   return (
-    <div role="status" className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-5">
+    <div role="status" className="flex flex-col gap-3 rounded-2xl border border-ink-200 bg-white p-5">
       <div className="flex items-center gap-3">
         <Spinner className="size-5 text-brand-700" />
         <p className="font-semibold">{title}</p>
       </div>
-      <p className="text-sm text-stone-600">{detail}</p>
+      <p className="text-sm text-ink-600">{detail}</p>
       {children}
     </div>
   );
@@ -218,7 +218,7 @@ function DraftReview({
 
   if (initial.length === 0) {
     return (
-      <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-ink-200 bg-white p-4">
         <Banner tone="info">We could not find any products in these files. Try clearer photos, or add products manually.</Banner>
         <Button variant="secondary" onClick={onCancel}>
           Add products manually
@@ -261,7 +261,7 @@ function DraftReview({
         <h2 className="text-lg font-bold">
           We found {drafts.length} product{drafts.length === 1 ? "" : "s"}
         </h2>
-        <p className="text-sm text-stone-600">Check names and prices, fix anything we got wrong, and remove what you don’t sell.</p>
+        <p className="text-sm text-ink-600">Check names and prices, fix anything we got wrong, and remove what you don’t sell.</p>
       </div>
       {missingPrices > 0 && (
         <Banner tone="info">
@@ -276,13 +276,13 @@ function DraftReview({
           <li
             key={i}
             className={`flex flex-col gap-4 rounded-2xl border bg-white p-4 ${
-              !d.price.trim() ? "border-amber-300 ring-1 ring-amber-200" : "border-stone-200"
+              !d.price.trim() ? "border-marigold-300 ring-1 ring-marigold-200" : "border-ink-200"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-stone-500">Product {i + 1}</span>
+              <span className="text-sm font-semibold text-ink-600">Product {i + 1}</span>
               {!d.price.trim() && (
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Price needed</span>
+                <span className="rounded-full bg-marigold-100 px-2 py-0.5 text-xs font-semibold text-marigold-900">Price needed</span>
               )}
             </div>
             <ProductFields
@@ -306,7 +306,7 @@ function DraftReview({
         ))}
       </ol>
 
-      <div className="sticky bottom-0 -mx-5 flex flex-col-reverse gap-2 border-t border-stone-200 bg-stone-50/95 px-5 py-4 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0">
+      <div className="sticky bottom-0 -mx-5 flex flex-col-reverse gap-2 border-t border-ink-200 bg-ink-50/95 px-5 py-4 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0">
         <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>

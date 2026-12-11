@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PaymentsPanel, type PaymentsView } from "@/components/payments/PaymentsPanel";
 import { StepHeader } from "@/components/StepHeader";
 import { StepNav } from "@/components/StepNav";
+import { buttonClass } from "@/components/ui";
 
 export default function PaymentsStep() {
   const [connected, setConnected] = useState<PaymentsView | null>(null);
@@ -16,6 +17,10 @@ export default function PaymentsStep() {
           Your assistant sends customers a Yoco payment link. The money goes straight into your Yoco account. We never
           hold it.
         </p>
+        <p className="mt-2">
+          <strong>This step is optional.</strong> You can skip it now and connect Yoco later from the Payments page.
+          Until then, your assistant takes orders and you arrange payment with the customer yourself.
+        </p>
       </StepHeader>
 
       <PaymentsPanel onChange={setConnected} />
@@ -23,9 +28,7 @@ export default function PaymentsStep() {
       <StepNav back="/onboarding/settings">
         <Link
           href="/onboarding/whatsapp"
-          className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl px-5 text-base font-semibold sm:w-auto ${
-            connected ? "bg-brand-700 text-white hover:bg-brand-800" : "text-stone-700 hover:bg-stone-100"
-          }`}
+          className={buttonClass(connected ? "primary" : "ghost", "w-full sm:w-auto")}
         >
           {connected ? "Continue" : "Skip for now"}
         </Link>

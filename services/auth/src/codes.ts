@@ -9,7 +9,7 @@ function hashCode(code: string, salt: string): string {
   return createHmac("sha256", salt).update(code).digest("base64url");
 }
 
-export type RequestResult = "sent" | "recently_sent" | "limited";
+export type RequestResult = "sent" | "recently_sent" | "limited" | "undeliverable";
 
 /**
  * Sends a new 6-digit code, unless one went out less than a minute ago
@@ -38,7 +38,15 @@ export async function requestCode(email: string): Promise<RequestResult> {
     sendCount: sendCount + 1,
     windowStart: sameWindow ? prev.windowStart : now,
   });
-  await mailer.sendCode(email, code);
+  try {
+    await mailer.sendCode(email, code);
+  } catch (err) {
+    // Nothing was sent, so don't let the one-minute wait or the hourly count apply.
+    await store.restoreCode(email, prev);
+    // SES refuses some addresses outright (in the SES sandbox: any unverified address).
+    if ((err as Error)?.name === "MessageRejected") return "undeliverable";
+    throw err;
+  }
   return "sent";
 }
 

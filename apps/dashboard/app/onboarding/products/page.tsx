@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ProductView } from "@wacommerce/shared";
 import { StepHeader } from "@/components/StepHeader";
 import { StepNav } from "@/components/StepNav";
+import { buttonClass } from "@/components/ui";
 import { ProductsManager } from "@/components/products/ProductsManager";
 
 export default function ProductsStep() {
@@ -23,12 +24,12 @@ export default function ProductsStep() {
         {count ? (
           <Link
             href="/onboarding/settings"
-            className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-700 px-5 text-base font-semibold text-white hover:bg-brand-800 sm:w-auto"
+            className={buttonClass("primary", "w-full sm:w-auto")}
           >
             Continue
           </Link>
         ) : (
-          <p className="text-sm text-stone-600">Add at least one product to continue.</p>
+          <p className="text-sm font-medium text-ink-700">Add at least one product to continue.</p>
         )}
       </StepNav>
     </>

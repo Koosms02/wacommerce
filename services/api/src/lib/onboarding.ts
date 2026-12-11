@@ -10,6 +10,9 @@ export interface OnboardingState {
 /** Mirrors NEXT_PUBLIC_FEATURE_WHATSAPP_CONNECT on the dashboard. */
 export const whatsappConnectEnabled = () => process.env.FEATURE_WHATSAPP_CONNECT === "true";
 
+/** Connecting Yoco is optional for now: sellers can finish onboarding and connect it later. */
+export const PAYMENTS_REQUIRED = false;
+
 /** Attributes GET /onboarding needs from each item (keeps the query small). */
 export const ONBOARDING_PROJECTION = ["SK", "active", "status", "termsAcceptedAt", "onboardingStep"];
 
@@ -19,8 +22,10 @@ export const ONBOARDING_PROJECTION = ["SK", "active", "status", "termsAcceptedAt
  */
 export function computeOnboarding(
   items: Item[],
-  opts: { whatsappEnabled?: boolean } = { whatsappEnabled: whatsappConnectEnabled() },
+  opts: { whatsappEnabled?: boolean; paymentsRequired?: boolean } = {},
 ): OnboardingState {
+  const whatsappEnabled = opts.whatsappEnabled ?? whatsappConnectEnabled();
+  const paymentsRequired = opts.paymentsRequired ?? PAYMENTS_REQUIRED;
   const bySk = (sk: string) => items.find((i) => i.SK === sk);
   const profile = bySk("PROFILE");
   const settings = bySk("SETTINGS");
@@ -40,8 +45,10 @@ export function computeOnboarding(
     done: { complete: profile?.status === "READY" },
   };
 
-  // While WhatsApp connection is switched off, the step is optional and skipped.
-  const required = ONBOARDING_STEPS.filter((s) => s !== "done" && (s !== "whatsapp" || opts.whatsappEnabled));
+  // Optional steps are skipped: Yoco for now, and WhatsApp while its connection is switched off.
+  const required = ONBOARDING_STEPS.filter(
+    (s) => s !== "done" && (s !== "payments" || paymentsRequired) && (s !== "whatsapp" || whatsappEnabled),
+  );
   const nextStep = required.find((s) => !steps[s].complete) ?? "done";
 
   return {

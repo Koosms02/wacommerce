@@ -27,6 +27,10 @@ function installFakeStore() {
     async putCode(r) {
       codes.set(r.email, { ...r });
     },
+    async restoreCode(email, previous) {
+      if (previous) codes.set(email, { ...previous });
+      else codes.delete(email);
+    },
     async claimAttempt(email, hash, max) {
       const r = codes.get(email);
       if (!r || r.hash !== hash || r.attempts >= max) return false;
@@ -320,17 +324,48 @@ describe("POST /login/verify", () => {
 describe("errors and logging", () => {
   it("shows a generic page and logs neither the email nor the code when sending fails", async () => {
     vi.spyOn(mailer, "sendCode").mockRejectedValue(
-      Object.assign(new Error("Email address is not verified: thandi@example.co.za"), {
-        name: "MessageRejected",
-        $metadata: { httpStatusCode: 400 },
+      Object.assign(new Error("Connection to email failed for thandi@example.co.za"), {
+        name: "TimeoutError",
+        $metadata: { httpStatusCode: 503 },
       }),
     );
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await requestCode();
     expect(res.status).toBe(500);
     const logged = log.mock.calls.flat().join(" ");
-    expect(logged).toContain("MessageRejected");
+    expect(logged).toContain("TimeoutError");
     expect(logged).not.toContain("thandi");
+  });
+
+  it("says so when SES refuses the address, logs no email, and lets the seller retry at once", async () => {
+    const send = vi.spyOn(mailer, "sendCode").mockRejectedValueOnce(
+      Object.assign(new Error("Email address is not verified: thandi@example.co.za"), {
+        name: "MessageRejected",
+        $metadata: { httpStatusCode: 400 },
+      }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await requestCode();
+    expect(res.status).toBe(400);
+    expect(res.body).toContain("could not send a code to this email address");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("thandi");
+
+    // No one-minute wait: nothing was sent the first time.
+    const retry = await requestCode();
+    expect(retry.status).toBe(200);
+    expect(retry.body).not.toContain("less than a minute ago");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not count a failed send towards the hourly limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-12-11T08:00:00Z").getTime();
+    vi.spyOn(mailer, "sendCode").mockRejectedValue(Object.assign(new Error("x"), { name: "MessageRejected" }));
+    for (let i = 0; i < 6; i++) {
+      vi.setSystemTime(start + i * 1000);
+      expect((await requestCode()).status).toBe(400);
+    }
   });
 
   it("returns 404 for unknown routes", async () => {

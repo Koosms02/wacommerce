@@ -45,7 +45,7 @@ export function ProductEditor({
   }
 
   return (
-    <form onSubmit={save} noValidate className="flex flex-col gap-5 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
+    <form onSubmit={save} noValidate className="flex flex-col gap-5 rounded-2xl border border-ink-200 bg-white p-4 sm:p-5">
       <h2 className="text-lg font-bold">{product ? "Edit product" : "Add a product"}</h2>
       {formError && <Banner>{formError}</Banner>}
       <ProductFields value={form} onChange={setForm} errors={errors} />

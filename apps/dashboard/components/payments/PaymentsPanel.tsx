@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { YocoKeyInput, zodFieldErrors } from "@wacommerce/shared";
 import { api, useApi } from "@/lib/api";
-import { Banner, Button, Field, LoadError, LoadingBlock, describedBy, inputClass } from "@/components/ui";
+import { Banner, Button, Field, Icon, LoadError, LoadingBlock, describedBy, inputClass } from "@/components/ui";
 
 export interface PaymentsView {
   provider: "yoco";
@@ -35,7 +35,7 @@ export function PaymentsPanel({ onChange }: { onChange?: (p: PaymentsView | null
       <div className="flex flex-col gap-4">
         <div className="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4">
           <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white">
-            ✓
+            <Icon name="check" className="size-5" />
           </span>
           <div>
             <p className="text-base font-bold text-brand-900">Yoco connected</p>
@@ -102,11 +102,11 @@ function YocoKeyForm({ onSaved, onCancel }: { onSaved: (p: PaymentsView) => void
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-5">
-      <section aria-labelledby="where" className="rounded-2xl border border-stone-200 bg-white p-4">
+      <section aria-labelledby="where" className="rounded-2xl border border-ink-200 bg-white p-4">
         <h2 id="where" className="font-semibold">
           Where to find your secret key
         </h2>
-        <ol className="mt-2 flex list-decimal flex-col gap-2 pl-5 text-sm leading-relaxed text-stone-700">
+        <ol className="mt-2 flex list-decimal flex-col gap-2 pl-5 text-sm leading-relaxed text-ink-700">
           <li>
             In the Yoco App, open the{" "}
             <a href={YOCO_KEYS_URL} target="_blank" rel="noreferrer" className="font-semibold text-brand-800 underline">
@@ -116,7 +116,7 @@ function YocoKeyForm({ onSaved, onCancel }: { onSaved: (p: PaymentsView) => void
           </li>
           <li>
             Open the <strong>Live keys</strong> tab and copy the <strong>secret key</strong> (it starts with{" "}
-            <code className="rounded bg-stone-100 px-1">sk_live_</code>). Live keys appear once Yoco has verified your
+            <code className="rounded bg-ink-100 px-1">sk_live_</code>). Live keys appear once Yoco has verified your
             website domain. Until then you can use the <strong>Test keys</strong> tab to try things out.
           </li>
           <li>Paste it below. Do not share this key with anyone else.</li>

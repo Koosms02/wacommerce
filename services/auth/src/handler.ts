@@ -88,6 +88,14 @@ async function route(event: Event): Promise<Result> {
         return emailPage(flow, { email: form.get("email") ?? "", error: "Enter a valid email address.", status: 400 });
       }
       const result = await requestCode(email.data);
+      if (result === "undeliverable") {
+        console.warn(JSON.stringify({ level: "warn", route: event.routeKey, event: "code_email_rejected" }));
+        return emailPage(flow, {
+          email: email.data,
+          error: "We could not send a code to this email address. Check it, or try another address.",
+          status: 400,
+        });
+      }
       if (result === "limited") {
         return emailPage(flow, {
           email: email.data,

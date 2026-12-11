@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { MAX_UPLOAD_FILES } from "@wacommerce/shared";
 import { prepareFile, uploadFiles } from "@/lib/upload";
-import { Button, Field, FieldError, Spinner, describedBy, inputClass } from "@/components/ui";
+import { Button, Field, FieldError, Icon, Spinner, describedBy, inputClass } from "@/components/ui";
 import type { ProductFormState } from "./productForm";
 
 interface Props {
@@ -101,7 +101,7 @@ export function RandInput({
 }) {
   return (
     <div className="relative">
-      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-stone-500">R</span>
+      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-ink-600">R</span>
       <input
         id={id}
         inputMode="decimal"
@@ -130,10 +130,10 @@ function VariantsEditor({
     onChange(value.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <fieldset className="flex flex-col gap-3">
-      <legend className="text-sm font-semibold text-stone-800">
-        Options <span className="font-normal text-stone-500">(optional)</span>
+      <legend className="text-[0.9375rem] font-semibold text-ink-900">
+        Options <span className="font-normal text-ink-600">(optional)</span>
       </legend>
-      <p className="-mt-1 text-sm text-stone-600">Sizes, colours or flavours. Add a price only if it differs.</p>
+      <p className="-mt-1 text-sm text-ink-600">Sizes, colours or flavours. Add a price only if it differs.</p>
       {value.map((row, i) => {
         const nameId = `${prefix}variants.${i}.name`;
         const priceId = `${prefix}variants.${i}.priceCents`;
@@ -162,9 +162,9 @@ function VariantsEditor({
                 type="button"
                 onClick={() => onChange(value.filter((_, j) => j !== i))}
                 aria-label={`Remove option ${i + 1}`}
-                className="flex size-12 shrink-0 items-center justify-center rounded-xl text-xl text-stone-500 hover:bg-stone-100"
+                className="flex size-12 shrink-0 items-center justify-center rounded-xl text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900"
               >
-                ×
+                <Icon name="x" className="size-5" />
               </button>
             </div>
             {errors[nameId] && <FieldError id={`${nameId}-error`}>{errors[nameId]}</FieldError>}
@@ -173,7 +173,8 @@ function VariantsEditor({
         );
       })}
       <Button type="button" variant="ghost" className="self-start" onClick={() => onChange([...value, { name: "", price: "" }])}>
-        + Add option
+        <Icon name="plus" className="size-[1.125rem]" />
+        Add option
       </Button>
     </fieldset>
   );
@@ -215,12 +216,12 @@ function PhotosField({
 
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm font-semibold text-stone-800">
-        Photos <span className="font-normal text-stone-500">(optional)</span>
+      <p className="text-[0.9375rem] font-semibold text-ink-900">
+        Photos <span className="font-normal text-ink-600">(optional)</span>
       </p>
       <div className="flex flex-wrap gap-2">
         {value.map((p, i) => (
-          <div key={p.key} className="relative size-20 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
+          <div key={p.key} className="relative size-20 overflow-hidden rounded-xl border border-ink-200 bg-ink-100">
             {p.url && (
               // eslint-disable-next-line @next/next/no-img-element -- short-lived presigned/blob URLs
               <img src={p.url} alt="" className="size-full object-cover" />
@@ -229,9 +230,9 @@ function PhotosField({
               type="button"
               onClick={() => onChange(value.filter((_, j) => j !== i))}
               aria-label={`Remove photo ${i + 1}`}
-              className="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/60 text-white"
+              className="absolute top-1 right-1 flex size-8 items-center justify-center rounded-full bg-ink-950/70 text-white backdrop-blur-sm transition-colors hover:bg-ink-950/85"
             >
-              ×
+              <Icon name="x" className="size-4" />
             </button>
           </div>
         ))}
@@ -240,7 +241,7 @@ function PhotosField({
             type="button"
             onClick={() => inputRef.current?.click()}
             disabled={busy}
-            className="flex size-20 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-stone-300 text-sm text-stone-600 hover:border-brand-600 hover:text-brand-800"
+            className="flex size-20 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ink-300 text-sm text-ink-600 hover:border-brand-600 hover:text-brand-800"
           >
             {busy ? <Spinner className="size-5" /> : <span className="text-2xl leading-none">+</span>}
             <span>{busy ? "Uploading" : "Add"}</span>

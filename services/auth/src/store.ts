@@ -1,5 +1,6 @@
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
@@ -29,6 +30,8 @@ export interface CodeRecord {
 export interface Store {
   getCode(email: string): Promise<CodeRecord | undefined>;
   putCode(record: CodeRecord): Promise<void>;
+  /** Puts back the previous record (or removes it) when the email could not be sent. */
+  restoreCode(email: string, previous: CodeRecord | undefined): Promise<void>;
   /** Atomically counts one attempt on this exact code. False if the code changed, was used or ran out of attempts. */
   claimAttempt(email: string, hash: string, maxAttempts: number): Promise<boolean>;
   /** Marks the code used. False if it was used already (or replaced). */
@@ -71,6 +74,11 @@ export const store: Store = {
         Item: { PK: pk(record.email), SK: "CODE", ...record, expiresAt },
       }),
     );
+  },
+
+  async restoreCode(email, previous) {
+    if (previous) return store.putCode(previous);
+    await doc.send(new DeleteCommand({ TableName: table(), Key: { PK: pk(email), SK: "CODE" } }));
   },
 
   claimAttempt(email, hash, maxAttempts) {

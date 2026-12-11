@@ -33,9 +33,9 @@ export function ProductList({
       {error && <Banner>{error}</Banner>}
       <ul className="flex flex-col gap-2">
         {products.map((p) => (
-          <li key={p.productId} className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-white p-3">
+          <li key={p.productId} className="flex flex-col gap-3 rounded-xl border border-ink-200 bg-white p-3">
             <div className="flex items-center gap-3">
-              <div className="size-14 shrink-0 overflow-hidden rounded-lg bg-stone-100">
+              <div className="size-14 shrink-0 overflow-hidden rounded-lg bg-ink-100">
                 {p.imageUrls[0] && (
                   // eslint-disable-next-line @next/next/no-img-element -- short-lived presigned URL
                   <img src={p.imageUrls[0]} alt="" className="size-full object-cover" loading="lazy" />
@@ -43,7 +43,7 @@ export function ProductList({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{p.name}</p>
-                <p className="text-sm text-stone-600">
+                <p className="text-sm text-ink-600">
                   {formatRand(p.priceCents)}
                   {p.variants.length > 0 && ` · ${p.variants.length} option${p.variants.length > 1 ? "s" : ""}`}
                   {p.stock !== null && ` · ${p.stock} in stock`}

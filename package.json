@@ -14,6 +14,7 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
+    "dev:token": "tsx services/auth/scripts/dev-token.ts",
     "build:auth": "npm run build -w @wacommerce/auth",
     "deploy:auth": "npm run build:auth && sam deploy --config-env auth",
     "deploy:api": "npm run build:api && sam deploy"

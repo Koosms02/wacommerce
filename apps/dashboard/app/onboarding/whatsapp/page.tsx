@@ -6,6 +6,7 @@ import type { WhatsAppView } from "@wacommerce/shared";
 import { FEATURE_WHATSAPP_CONNECT } from "@/lib/config";
 import { StepHeader } from "@/components/StepHeader";
 import { StepNav } from "@/components/StepNav";
+import { buttonClass } from "@/components/ui";
 import { WhatsAppPanel } from "@/components/whatsapp/WhatsAppPanel";
 
 export default function WhatsAppStep() {
@@ -23,9 +24,7 @@ export default function WhatsAppStep() {
       <StepNav back="/onboarding/payments">
         <Link
           href="/onboarding/done"
-          className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl px-5 text-base font-semibold sm:w-auto ${
-            canContinue ? "bg-brand-700 text-white hover:bg-brand-800" : "text-stone-700 hover:bg-stone-100"
-          }`}
+          className={buttonClass(canContinue ? "primary" : "ghost", "w-full sm:w-auto")}
         >
           {canContinue ? "Continue" : "Skip for now"}
         </Link>

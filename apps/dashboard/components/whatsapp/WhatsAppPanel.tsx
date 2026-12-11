@@ -13,7 +13,7 @@ import {
 import { api, focusFirstError, useApi } from "@/lib/api";
 import { FEATURE_WHATSAPP_CONNECT } from "@/lib/config";
 import { prepareFile, uploadFiles } from "@/lib/upload";
-import { Banner, Button, Field, LoadError, LoadingBlock, Spinner, describedBy, inputClass } from "@/components/ui";
+import { Banner, Button, Field, Icon, LoadError, LoadingBlock, Spinner, describedBy, inputClass } from "@/components/ui";
 import { EmbeddedSignup } from "./EmbeddedSignup";
 
 const NAME_STATUS: Record<string, { label: string; tone: "ok" | "wait" | "bad" }> = {
@@ -29,7 +29,7 @@ const QUALITY: Record<string, { label: string; tone: "ok" | "wait" | "bad" }> = 
   YELLOW: { label: "Medium", tone: "wait" },
   RED: { label: "Low", tone: "bad" },
 };
-const toneClass = { ok: "bg-brand-100 text-brand-900", wait: "bg-amber-100 text-amber-900", bad: "bg-red-100 text-red-900" };
+const toneClass = { ok: "bg-brand-100 text-brand-900", wait: "bg-marigold-100 text-marigold-900", bad: "bg-red-100 text-red-900" };
 
 function Pill({ label, tone }: { label: string; tone: "ok" | "wait" | "bad" }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${toneClass[tone]}`}>{label}</span>;
@@ -51,9 +51,9 @@ export function WhatsAppPanel({ onChange }: { onChange?: (w: WhatsAppView) => vo
   if (!w.connected) {
     if (!FEATURE_WHATSAPP_CONNECT || !w.connectEnabled) {
       return (
-        <div className="rounded-2xl border border-stone-200 bg-white p-5">
+        <div className="rounded-2xl border border-ink-200 bg-white p-5">
           <p className="text-base font-semibold">WhatsApp connection opens soon; you can still finish setup.</p>
-          <p className="mt-1 text-sm text-stone-600">
+          <p className="mt-1 text-sm text-ink-600">
             We will let you know when you can link your number. Everything else you set up is saved.
           </p>
         </div>
@@ -61,9 +61,9 @@ export function WhatsAppPanel({ onChange }: { onChange?: (w: WhatsAppView) => vo
     }
     return (
       <div className="flex flex-col gap-4">
-        <section className="rounded-2xl border border-stone-200 bg-white p-4">
+        <section className="rounded-2xl border border-ink-200 bg-white p-4">
           <h2 className="font-semibold">Before you start</h2>
-          <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed text-stone-700">
+          <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed text-ink-700">
             <li>A Facebook account to sign in to Meta.</li>
             <li>The phone number you want customers to message. It must be able to receive an SMS or call for a code.</li>
             <li>
@@ -98,19 +98,19 @@ function StatusCard({ w }: { w: WhatsAppView }) {
     <section className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4">
       <div className="flex items-start gap-3">
         <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white">
-          ✓
-        </span>
+            <Icon name="check" className="size-5" />
+          </span>
         <div>
           <p className="text-base font-bold text-brand-900">WhatsApp connected</p>
           <p className="text-sm text-brand-900">{w.displayPhoneNumber}</p>
         </div>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-        <dt className="text-stone-600">Display name</dt>
+        <dt className="text-ink-600">Display name</dt>
         <dd className="flex flex-wrap items-center gap-2 font-semibold">
           {w.displayName ?? "—"} {name && <Pill {...name} />}
         </dd>
-        <dt className="text-stone-600">Message quality</dt>
+        <dt className="text-ink-600">Message quality</dt>
         <dd>
           <Pill {...quality} />
         </dd>
@@ -147,10 +147,10 @@ function DisplayNameForm({ w, onSaved }: { w: WhatsAppView; onSaved: (w: WhatsAp
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-2xl border border-ink-200 bg-white p-4">
       <div>
         <h2 className="text-lg font-bold">Display name</h2>
-        <p className="text-sm text-stone-600">
+        <p className="text-sm text-ink-600">
           The name customers see on WhatsApp. Meta reviews every change, which can take a few days. It should match your
           business name.
         </p>
@@ -285,22 +285,22 @@ function BusinessProfileForm({ initial }: { initial: WhatsAppBusinessProfile }) 
           {...describedBy(id, { hint: Boolean(hint), error: errors[id] })}
         />
       )}
-      <p className="text-right text-xs text-stone-500">
+      <p className="text-right text-xs text-ink-600">
         {form[id].length}/{max}
       </p>
     </Field>
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-5 rounded-2xl border border-stone-200 bg-white p-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-5 rounded-2xl border border-ink-200 bg-white p-4">
       <div>
         <h2 className="text-lg font-bold">WhatsApp business profile</h2>
-        <p className="text-sm text-stone-600">Customers see this when they tap your name in WhatsApp.</p>
+        <p className="text-sm text-ink-600">Customers see this when they tap your name in WhatsApp.</p>
       </div>
       {banner && <Banner tone={banner.tone}>{banner.text}</Banner>}
 
       <div className="flex items-center gap-4">
-        <div className="size-20 shrink-0 overflow-hidden rounded-full bg-stone-100 ring-1 ring-stone-200">
+        <div className="size-20 shrink-0 overflow-hidden rounded-full bg-ink-100 ring-1 ring-ink-200">
           {photo.url && (
             // eslint-disable-next-line @next/next/no-img-element -- Meta CDN / blob URL
             <img src={photo.url} alt="" className="size-full object-cover" />
@@ -311,7 +311,7 @@ function BusinessProfileForm({ initial }: { initial: WhatsAppBusinessProfile }) 
             {photo.busy ? <Spinner /> : null}
             {photo.url ? "Change photo" : "Add profile photo"}
           </Button>
-          <p className="text-xs text-stone-500">Square JPG or PNG works best, like your logo.</p>
+          <p className="text-xs text-ink-600">Square JPG or PNG works best, like your logo.</p>
         </div>
         <input
           id="profilePhotoKey"

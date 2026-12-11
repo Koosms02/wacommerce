@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { STATE_COOKIE, safeReturnTo } from "@/lib/session";
+import { SESSION_COOKIE, STATE_COOKIE, safeReturnTo, sessionMaxAge } from "@/lib/session";
 
 /**
  * GET /auth/login?returnTo=/path
@@ -7,6 +7,22 @@ import { STATE_COOKIE, safeReturnTo } from "@/lib/session";
  * /auth/callback (form_post) with access_token, state and optionally expires_in.
  */
 export async function GET(request: NextRequest) {
+  // TESTING ONLY: `npm run dev:token` puts a real signed token in .env.local.
+  // Only honoured by `next dev`; production builds never read DEV_ACCESS_TOKEN.
+  const devToken = process.env.NODE_ENV === "development" ? process.env.DEV_ACCESS_TOKEN : undefined;
+  if (devToken) {
+    const returnTo = safeReturnTo(request.nextUrl.searchParams.get("returnTo"));
+    const res = NextResponse.redirect(new URL(returnTo, request.nextUrl.origin));
+    res.cookies.set(SESSION_COOKIE, devToken, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: sessionMaxAge(devToken),
+    });
+    return res;
+  }
+
   const loginUrl = process.env.NEXT_PUBLIC_AUTH_LOGIN_URL;
   if (!loginUrl) {
     return new NextResponse("Sign-in is not configured (NEXT_PUBLIC_AUTH_LOGIN_URL).", { status: 500 });
