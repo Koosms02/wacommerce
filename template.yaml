@@ -1,0 +1,420 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  WhatsApp seller platform, phase 1 (seller onboarding API).
+  Region: af-south-1. No VPC, no NAT, on-demand DynamoDB, 14-day log retention.
+  The USD 10 budget alarm lives in budget.yaml (AWS::Budgets::Budget is not available in af-south-1).
+
+Parameters:
+  AuthIssuer:
+    Type: String
+    Description: >
+      JWT issuer (the "iss" claim). API Gateway discovers the signing keys from
+      <issuer>/.well-known/openid-configuration -> jwks_uri, so this URL must serve that document.
+  AuthAudience:
+    Type: CommaDelimitedList
+    Description: Accepted JWT audiences (the "aud" claim).
+  AuthJwksUrl:
+    Type: String
+    Description: JWKS URL of the auth service. Must equal the jwks_uri published at the issuer's discovery document.
+  OpenAiModel:
+    Type: String
+    Description: OpenAI model name for product import (vision + structured outputs). Never hardcoded in code.
+  OpenAiKeyParam:
+    Type: String
+    Default: /app/openai-api-key
+    Description: SSM SecureString parameter name holding the OpenAI API key.
+  MetaAppId:
+    Type: String
+    Default: ""
+    Description: Meta (Facebook) app ID used for WhatsApp Embedded Signup.
+  MetaAppSecretParam:
+    Type: String
+    Default: /app/meta-app-secret
+    Description: SSM SecureString parameter name holding the Meta app secret.
+  MetaGraphVersion:
+    Type: String
+    Description: Graph API version, for example v27.0. Check Meta's changelog before changing.
+  WhatsAppConnectEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Mirrors NEXT_PUBLIC_FEATURE_WHATSAPP_CONNECT. While "false", the WhatsApp step is optional
+      and POST /seller/whatsapp/connect is refused. Turn on once Meta approves us as a Tech Provider.
+  DashboardOrigins:
+    Type: CommaDelimitedList
+    Description: Allowed CORS origins, for example https://main.xxxx.amplifyapp.com,http://localhost:3000
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 256
+    Timeout: 15
+    Environment:
+      Variables:
+        NODE_OPTIONS: --enable-source-maps
+        TABLE_NAME: !Ref AppTable
+        UPLOAD_BUCKET: !Ref UploadBucket
+        AUTH_ISSUER: !Ref AuthIssuer
+        AUTH_AUDIENCE: !Join [",", !Ref AuthAudience]
+        AUTH_JWKS_URL: !Ref AuthJwksUrl
+        OPENAI_MODEL: !Ref OpenAiModel
+        OPENAI_KEY_PARAM: !Ref OpenAiKeyParam
+        META_APP_ID: !Ref MetaAppId
+        META_APP_SECRET_PARAM: !Ref MetaAppSecretParam
+        META_GRAPH_VERSION: !Ref MetaGraphVersion
+        DASHBOARD_ORIGINS: !Join [",", !Ref DashboardOrigins]
+        FEATURE_WHATSAPP_CONNECT: !Ref WhatsAppConnectEnabled
+
+Resources:
+  # ---------- Data ----------
+
+  AppTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      CorsConfiguration:
+        CorsRules:
+          # Browsers upload directly to S3 with presigned PUT URLs.
+          - AllowedMethods: [PUT]
+            AllowedOrigins: !Ref DashboardOrigins
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+
+  UploadBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref UploadBucket
+      PolicyDocument:
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt UploadBucket.Arn
+              - !Sub "${UploadBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  # ---------- API ----------
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: !Ref DashboardOrigins
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: JwtAuthorizer
+        Authorizers:
+          JwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Ref AuthIssuer
+              audience: !Ref AuthAudience
+
+  # ---------- Functions ----------
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GET /health liveness check
+      CodeUri: services/api/dist/health
+      LoggingConfig:
+        LogGroup: !Ref HealthLogGroup
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Method: GET
+            Path: /health
+            Auth:
+              Authorizer: NONE
+
+  HealthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/health
+      RetentionInDays: 14
+
+  OnboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GET /onboarding
+      CodeUri: services/api/dist/onboarding
+      LoggingConfig:
+        LogGroup: !Ref OnboardingLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+      Events:
+        GetOnboarding:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /onboarding }
+
+  OnboardingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/onboarding
+      RetentionInDays: 14
+
+  SellerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /seller/profile and /seller/settings
+      CodeUri: services/api/dist/seller
+      LoggingConfig:
+        LogGroup: !Ref SellerLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+      Events:
+        GetProfile:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /seller/profile }
+        PutProfile:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /seller/profile }
+        GetSettings:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /seller/settings }
+        PutSettings:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /seller/settings }
+
+  SellerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/seller
+      RetentionInDays: 14
+
+  UploadsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: POST /uploads (presigned S3 PUT URLs)
+      CodeUri: services/api/dist/uploads
+      LoggingConfig:
+        LogGroup: !Ref UploadsLogGroup
+      Policies:
+        - S3WritePolicy: { BucketName: !Ref UploadBucket }
+      Events:
+        PostUploads:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /uploads }
+
+  UploadsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/uploads
+      RetentionInDays: 14
+
+  ProductsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /products CRUD
+      CodeUri: services/api/dist/products
+      LoggingConfig:
+        LogGroup: !Ref ProductsLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - S3ReadPolicy: { BucketName: !Ref UploadBucket }
+      Events:
+        ListProducts:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /products }
+        CreateProduct:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /products }
+        UpdateProduct:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: "/products/{productId}" }
+        DeleteProduct:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: "/products/{productId}" }
+
+  ProductsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/products
+      RetentionInDays: 14
+
+  ProductImportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /products/imports (start, poll, confirm)
+      CodeUri: services/api/dist/productImports
+      LoggingConfig:
+        LogGroup: !Ref ProductImportsLogGroup
+      Environment:
+        Variables:
+          IMPORT_WORKER_FUNCTION: !Ref ImportProductsWorker
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - S3ReadPolicy: { BucketName: !Ref UploadBucket }
+        - LambdaInvokePolicy: { FunctionName: !Ref ImportProductsWorker }
+      Events:
+        CreateImport:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /products/imports }
+        GetImport:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/products/imports/{importId}" }
+        ConfirmImport:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/products/imports/{importId}/confirm" }
+
+  ProductImportsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/product-imports
+      RetentionInDays: 14
+
+  ImportProductsWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Reads uploaded photos/PDFs with the AI and stores draft products (async)
+      CodeUri: services/api/dist/importProductsWorker
+      Timeout: 120
+      MemorySize: 1024
+      LoggingConfig:
+        LogGroup: !Ref ImportProductsWorkerLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - S3ReadPolicy: { BucketName: !Ref UploadBucket }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OpenAiKeyParam}
+
+  PaymentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /seller/payments (Yoco key verification and storage)
+      CodeUri: services/api/dist/payments
+      LoggingConfig:
+        LogGroup: !Ref PaymentsLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - Statement:
+            # Write-only: this function stores keys but can never read them back.
+            - Effect: Allow
+              Action: ssm:PutParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/sellers/*/yoco-secret-key
+      Events:
+        GetPayments:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /seller/payments }
+        PutYocoKey:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /seller/payments/yoco }
+
+  PaymentsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/payments
+      RetentionInDays: 14
+
+  WhatsAppFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: /seller/whatsapp (Embedded Signup connect, profile, display name)
+      CodeUri: services/api/dist/whatsapp
+      Timeout: 29
+      LoggingConfig:
+        LogGroup: !Ref WhatsAppLogGroup
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AppTable }
+        - S3ReadPolicy: { BucketName: !Ref UploadBucket }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MetaAppSecretParam}
+            - Effect: Allow
+              Action: [ssm:GetParameter, ssm:PutParameter]
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/sellers/*/meta-token
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/sellers/*/whatsapp-pin
+      Events:
+        GetWhatsApp:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /seller/whatsapp }
+        Connect:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /seller/whatsapp/connect }
+        UpdateProfile:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /seller/whatsapp/profile }
+        DisplayName:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /seller/whatsapp/display-name }
+
+  WhatsAppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/whatsapp
+      RetentionInDays: 14
+
+  ImportProductsWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/import-products-worker
+      RetentionInDays: 14
+
+Outputs:
+  ApiUrl:
+    Description: Base URL for NEXT_PUBLIC_API_BASE_URL
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  TableName:
+    Value: !Ref AppTable
+  UploadBucketName:
+    Value: !Ref UploadBucket

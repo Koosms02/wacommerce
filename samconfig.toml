@@ -1,0 +1,50 @@
+# Deploy with: npm run deploy:api   (builds the Lambda bundles, then runs `sam deploy`)
+# Do NOT run `sam build`: handlers are pre-bundled by services/api/scripts/build.mjs.
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "wacommerce-api"
+region = "af-south-1"
+profile = "developer_afri"
+resolve_s3 = true
+s3_prefix = "wacommerce-api"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+# Replace the placeholder values below before the first deploy (see README).
+parameter_overrides = [
+  "AuthIssuer=https://0an5cq0xh2.execute-api.af-south-1.amazonaws.com",
+  "AuthAudience=wacommerce-api",
+  "AuthJwksUrl=https://0an5cq0xh2.execute-api.af-south-1.amazonaws.com/.well-known/jwks.json",
+  "OpenAiModel=gpt-6-luna",
+  "MetaGraphVersion=v27.0",
+  "MetaAppId=2497661517392516",
+  "WhatsAppConnectEnabled=false",
+  "DashboardOrigins=http://localhost:3000",
+]
+
+# Sign-in service. Deploy FIRST: npm run deploy:auth
+# Then copy its outputs AuthIssuer and AuthJwksUrl into the default section above.
+[auth.deploy.parameters]
+stack_name = "wacommerce-auth"
+region = "af-south-1"
+profile = "developer_afri"
+template_file = "auth.yaml"
+resolve_s3 = true
+s3_prefix = "wacommerce-auth"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+parameter_overrides = [
+  "FromEmail=koos@afriintelligence.co.za",
+  "AllowedRedirectUris=http://localhost:3000/auth/callback",
+  "TokenAudience=wacommerce-api",
+]
+
+# Budget alarm (one-off): sam deploy --config-env budget
+[budget.deploy.parameters]
+stack_name = "wacommerce-budget"
+region = "us-east-1"
+profile = "developer_afri"
+template_file = "budget.yaml"
+resolve_s3 = true
+confirm_changeset = true
+parameter_overrides = ["BudgetAlertEmail=koos@afriintelligence.co.za"]

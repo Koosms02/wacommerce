@@ -1,0 +1,144 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Seller sign-in service (email code) for the WhatsApp seller platform.
+  Issues RS256 access tokens signed by a KMS key and publishes OpenID discovery + JWKS
+  for the API Gateway JWT authorizer in template.yaml. Deploy this stack first.
+  Deploy: npm run deploy:auth
+
+Parameters:
+  FromEmail:
+    Type: String
+    AllowedPattern: ".+@.+"
+    Description: Sender address for sign-in codes. Must be a verified Amazon SES identity in this region.
+  AllowedRedirectUris:
+    Type: CommaDelimitedList
+    Description: >
+      Exact dashboard callback URLs that may receive tokens, for example
+      https://main.xxxx.amplifyapp.com/auth/callback,http://localhost:3000/auth/callback
+  TokenAudience:
+    Type: String
+    Default: wacommerce-api
+    Description: The "aud" claim. Must be one of AuthAudience in the API stack.
+  TokenTtlSeconds:
+    Type: Number
+    Default: 43200
+    MinValue: 300
+    MaxValue: 43200
+    Description: Access token lifetime (the dashboard keeps the session cookie for at most 12 hours).
+
+Resources:
+  AuthTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # RSA key that signs tokens. The private key never leaves KMS (about USD 1/month).
+  # Retained on stack delete: a new key means every seller signs in again.
+  SigningKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Signs seller access tokens (RS256)
+      KeySpec: RSA_2048
+      KeyUsage: SIGN_VERIFY
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdmin
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root" }
+            Action: kms:*
+            Resource: "*"
+
+  SigningKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}-signing
+      TargetKeyId: !Ref SigningKey
+
+  AuthApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Limits abuse of the code emails across all users (per-email limits are in the code).
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Email-code sign-in, discovery and JWKS
+      CodeUri: services/auth/dist/auth
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref AuthLogGroup
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref AuthTable
+          SIGNING_KEY_ID: !Ref SigningKey
+          TOKEN_AUDIENCE: !Ref TokenAudience
+          TOKEN_TTL_SECONDS: !Ref TokenTtlSeconds
+          FROM_EMAIL: !Ref FromEmail
+          ALLOWED_REDIRECT_URIS: !Join [",", !Ref AllowedRedirectUris]
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AuthTable }
+        - Statement:
+            - Effect: Allow
+              Action: [kms:Sign, kms:GetPublicKey]
+              Resource: !GetAtt SigningKey.Arn
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+      Events:
+        Discovery:
+          Type: HttpApi
+          Properties: { ApiId: !Ref AuthApi, Method: GET, Path: /.well-known/openid-configuration }
+        Jwks:
+          Type: HttpApi
+          Properties: { ApiId: !Ref AuthApi, Method: GET, Path: /.well-known/jwks.json }
+        LoginPage:
+          Type: HttpApi
+          Properties: { ApiId: !Ref AuthApi, Method: GET, Path: /login }
+        SendCode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref AuthApi, Method: POST, Path: /login }
+        VerifyCode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref AuthApi, Method: POST, Path: /login/verify }
+
+  AuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}/auth
+      RetentionInDays: 14
+
+Outputs:
+  AuthIssuer:
+    Description: Use as AuthIssuer in the API stack (samconfig.toml)
+    Value: !Sub https://${AuthApi}.execute-api.${AWS::Region}.amazonaws.com
+  AuthJwksUrl:
+    Description: Use as AuthJwksUrl in the API stack (samconfig.toml)
+    Value: !Sub https://${AuthApi}.execute-api.${AWS::Region}.amazonaws.com/.well-known/jwks.json
+  AuthLoginUrl:
+    Description: Use as NEXT_PUBLIC_AUTH_LOGIN_URL in the dashboard
+    Value: !Sub https://${AuthApi}.execute-api.${AWS::Region}.amazonaws.com/login
